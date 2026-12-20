@@ -30,3 +30,5 @@ Esta matriz distingue implementación local de validación con un modelo real. E
 | Operación | Compose privado, CI, migraciones checksum, backup y restore aislado | Sin CD automático, alertas externas, HA ni prueba 24 h |
 
 Los límites avanzados del documento original no se habilitan por analogía con OpenClaw. Falta implementar y probar cada integración antes de declararla soportada.
+
+El mantenimiento de VPS Ubuntu es una capacidad específica de host, independiente de los nodos de ejecución general. Incluye consulta local y SSH restringido, boletines diarios, parches optativos y reporte en el panel. Se probó APT en Ubuntu 24.04 aislado. Quedan pendientes la validación en 22.04, SSH entre VPS reales y la consulta en vivo de los RSS desde el principal.

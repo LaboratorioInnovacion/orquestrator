@@ -1,0 +1,63 @@
+# Mantenimiento diario de VPS Ubuntu
+
+El servicio se instala en el host principal. Funciona sin modelo y sin entregar al panel una clave SSH. Cada día a las 07:00 de Catamarca, con hasta cinco minutos de demora aleatoria, consulta los avisos de Ubuntu y los últimos temas de Ubuntu Discourse. Guarda hasta diez titulares por fuente. Los títulos son datos informativos. Las decisiones de actualización dependen de APT, con verificación de firmas, y de la autorización local de cada servidor.
+
+El inventario muestra versiones instaladas y versiones más recientes disponibles en el repositorio oficial de seguridad. No determina si una vulnerabilidad concreta es explotable ni incluye ESM, PPA, Snap, imágenes Docker o dependencias de aplicaciones. Un fallo de RSS se informa y no bloquea APT. Una instalación puede reiniciar servicios. El agente no programa reinicios del sistema.
+
+## Preparación
+
+Ubuntu 22.04 o 24.04 con systemd, Python del sistema, python3-apt, unattended-upgrades, sudo y openssh-client. El satélite necesita además sshd. Ejecutar los comandos desde la raíz de una copia de confianza del repositorio. Instalar dependencias faltantes con el gestor de paquetes del host. Revisar primero los temporizadores existentes de APT y las políticas del proveedor. Este instalador no cambia las tareas automáticas independientes del sistema.
+
+En el principal, con la cuenta dedicada orchguard disponible para crear, ejecutar
+
+```sh
+sudo sh deploy/vps/install.sh primary
+sudo systemctl start orquestrator-vps.service
+sudo cat /var/lib/orquestrator-vps/latest.json
+systemctl list-timers orquestrator-vps.timer
+```
+
+El primer arranque consulta solo el VPS local. Si una fuente está caída, se conserva el informe y systemd registra un fallo. Consultar también journalctl -u orquestrator-vps.service y /var/log/unattended-upgrades/. El archivo latest.json se sustituye de forma atómica en cada ronda. El modo check actualiza los índices de APT sin instalar paquetes.
+
+## Vincular un satélite
+
+1. Ejecutar en cada satélite `sudo sh deploy/vps/install.sh satellite`. Usar una cuenta orchguard dedicada sin otras claves ni permisos administrativos.
+2. Crear en el principal una clave exclusiva por satélite. Por ejemplo, `sudo -u orchguard ssh-keygen -t ed25519 -N '' -f /var/lib/orchguard/web01`. Mantener la clave privada en el principal.
+3. En el satélite instalar solo la clave pública en /var/lib/orchguard/.ssh/authorized_keys de orchguard, con directorio 0700 y archivo 0600. Anteponer a la clave el siguiente prefijo en la misma línea.
+
+```text
+restrict,command="/usr/local/bin/orquestrator-dispatch" ssh-ed25519 CLAVE_PUBLICA
+```
+
+4. En el principal verificar la clave pública del host por la consola del proveedor. Guardarla en /etc/orquestrator-vps/known_hosts. Configurar /etc/orquestrator-vps/ssh_config con un alias explícito por equipo y las direcciones privadas correctas. Los archivos de configuración deben ser propiedad de root y legibles por orchguard.
+
+```sshconfig
+Host web01
+    HostName 10.0.0.12
+    User orchguard
+    IdentityFile /var/lib/orchguard/web01
+    IdentitiesOnly yes
+    UserKnownHostsFile /etc/orquestrator-vps/known_hosts
+```
+
+5. Verificar con `sudo -u orchguard ssh -F /etc/orquestrator-vps/ssh_config -oStrictHostKeyChecking=yes web01 check`. Añadir el alias al inventario /etc/orquestrator-vps/inventory.json del principal. No se descubren destinos automáticamente.
+
+```json
+{"local":"check","web01":"check"}
+```
+
+## Habilitar parches
+
+Tras comprobar el informe y disponer de una copia recuperable, ejecutar en el servidor elegido `sudo touch /etc/orquestrator-vps/allow-security-updates`. En el principal cambiar solo su valor de check a patch. La próxima ronda procesará los servidores en el orden escrito. El agente usa unattended-upgrade con el origen Ubuntu de seguridad de la versión instalada. Se respetan paquetes retenidos y se vuelve a consultar el inventario. Si falla un equipo, o tras parchear quedan paquetes pendientes o un reinicio requerido, los siguientes equipos se consultan sin aplicar cambios durante esa ronda. Antes de reintentar una operación interrumpida consultar los registros de APT.
+
+Para revocar el permiso quitar el archivo allow-security-updates del equipo y devolverlo a check en el inventario. Para detener nuevas rondas ejecutar `sudo systemctl disable --now orquestrator-vps.timer` en el principal. No interrumpir dpkg durante una instalación.
+
+## Panel
+
+Después de la primera ronda, configurar VPS_REPORT_GID con el valor de `id -g orchguard` en el archivo .env del principal. Usar el complemento de Compose que monta exclusivamente el directorio de informes en lectura.
+
+```sh
+docker compose -f compose.yaml -f deploy/vps/compose.vps.yaml up -d --build
+```
+
+En el panel autenticado, abrir Seguridad de los VPS y consultar el último informe. La ruta GET /api/v1/vps/report requiere el token del propietario y marca como antiguos los informes con más de 30 horas. La sección aparece solo cuando VPS_REPORT_DIR está configurado. El panel no ejecuta comandos SSH.

@@ -89,3 +89,7 @@ Compose con PostgreSQL y API, versiones fijadas, puerto en loopback por defecto 
 - Backups/restauración y estabilidad de 24 h probados antes de operación desatendida.
 
 `docs/ACCEPTANCE.md` registra evidencia. Una prueba con transporte/modelo local no acredita inferencia de proveedor real. Funciones ausentes se declaran deshabilitadas en capacidades. El alcance completo continúa vigente aunque una entrega no lo complete.
+
+## 12. Operador de mantenimiento de VPS
+
+El principal ejecuta un temporizador de systemd independiente de la inferencia. El inventario autorizado determina los destinos SSH y la política por servidor. Los foros aportan información y APT verifica el origen de los paquetes. La aplicación de parches requiere autorización local y selección en el inventario. El panel consulta el informe autenticado. El [procedimiento de operación](docs/VPS.md) define permisos, horarios, límites y revocación.

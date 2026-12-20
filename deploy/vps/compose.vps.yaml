@@ -1,0 +1,8 @@
+services:
+  orchestrator:
+    environment:
+      VPS_REPORT_DIR: /run/vps-report
+    group_add:
+      - "${VPS_REPORT_GID:?Usar el GID de orchguard}"
+    volumes:
+      - /var/lib/orquestrator-vps:/run/vps-report:ro

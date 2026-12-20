@@ -51,3 +51,7 @@ La integración requiere `TEST_DATABASE_URL` apuntando a una base aislada; sin e
 Para iniciar localmente, exportar `DATABASE_URL`, `ORCHESTRATOR_TOKEN` y las variables del modelo, y ejecutar `npm start`. Las migraciones versionadas se aplican antes de escuchar. `npm run db:migrate` permite aplicarlas por separado. Escucha en `127.0.0.1:3000` por defecto; `HOST` y `PORT` son configurables.
 
 [API](docs/API.md) · [Funciones](docs/FEATURES.md) · [Aceptación](docs/ACCEPTANCE.md) · [Operación](docs/RUNBOOK.md) · [Decisiones](docs/DECISIONS.md)
+
+## Mantenimiento de servidores
+
+El [agente de seguridad para VPS Ubuntu](docs/VPS.md) consulta diariamente avisos y foros, comprueba parches locales y remotos por SSH y permite activar actualizaciones de seguridad por servidor. Su instalación en el host es independiente del arranque de Compose.

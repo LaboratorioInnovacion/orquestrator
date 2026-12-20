@@ -1,0 +1,10 @@
+[Unit]
+Description=Check registered VPS every morning
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 America/Argentina/Catamarca
+Persistent=true
+RandomizedDelaySec=5m
+
+[Install]
+WantedBy=timers.target

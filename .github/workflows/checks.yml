@@ -23,6 +23,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: python3 -m unittest discover -s deploy/vps
       - run: npm run test:integration
         env:
           TEST_DATABASE_URL: postgres://postgres:ci-test-only@localhost:5432/orquestrator

@@ -1,3 +1,4 @@
+import { registerVps } from './vps.ts';
 import Fastify from 'fastify';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { registerWebhook } from './webhook.ts';
@@ -21,6 +22,7 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
       return reply.code(401).header('WWW-Authenticate', 'Bearer').send({ error: 'unauthorized' });
     }
   });
+  if (process.env.VPS_REPORT_DIR) registerVps(app, process.env.VPS_REPORT_DIR);
   app.get('/api/v1/health/live', async () => ({ status: 'alive' }));
   app.get('/api/v1/health/ready', async (_request, reply) => {
     let database = false;
@@ -34,7 +36,7 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
     features: { sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
-      remoteNodes: false, acp: false, multimedia: false, automaticFallback: false },
+      vpsReport: !!process.env.VPS_REPORT_DIR, remoteNodes: false, acp: false, multimedia: false, automaticFallback: false },
     openclaw: { required: false }, virtualOffice: { required: false }
   }));
   for (const [url, file, type] of [['/', 'index.html', 'text/html'], ['/panel.js', 'panel.js', 'text/javascript'], ['/panel.css', 'panel.css', 'text/css']]) {
