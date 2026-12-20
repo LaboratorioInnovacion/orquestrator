@@ -41,7 +41,7 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
   }));
   for (const [url, file, type] of [['/', 'index.html', 'text/html'], ['/panel.js', 'panel.js', 'text/javascript'], ['/panel.css', 'panel.css', 'text/css']]) {
     app.get(url, async (_request, reply) => reply.type(type)
-      .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+      .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'")
       .header('X-Content-Type-Options', 'nosniff')
       .send(await readFile(new URL(`../../integrations/web/${file}`, import.meta.url), 'utf8')));
   }

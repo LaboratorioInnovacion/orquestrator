@@ -1,4 +1,7 @@
 FROM node:24.16.0-bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends espeak-ng \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev --cache /tmp/npm-cache && rm -rf /tmp/npm-cache

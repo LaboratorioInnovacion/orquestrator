@@ -67,3 +67,11 @@ En el panel autenticado, abrir Seguridad de los VPS y consultar el último infor
 El informe cruza los paquetes pendientes con los últimos 50 avisos publicados por Ubuntu para cada versión presente en la flota. Un aviso se vincula cuando identifica el paquete binario y la versión instalada es anterior a la corrección, con una actualización disponible que alcanza esa corrección. El panel muestra el enlace al aviso y sus identificadores CVE cuando están publicados.
 
 El cruce es informativo y acotado a avisos recientes. Pueden faltar avisos anteriores, vulnerabilidades sin un parche disponible y paquetes que no aparecen en el repositorio estándar de seguridad. Si la API de Canonical no responde, el inventario APT sigue disponible. Tras actualizar el agente principal, reinstalá también el agente en los satélites para que reporten la versión de Ubuntu.
+
+## Avisos en texto y voz
+
+Instalá el agente desde una copia del repositorio en el VPS principal mediante el instalador de esta guía. Desde Windows, podés abrir la sesión SSH con PowerShell y ejecutar allí el instalador de Ubuntu. El panel se levanta con Compose, escucha en el puerto 3000 local de forma predeterminada y se puede abrir desde tu equipo mediante un túnel SSH al VPS.
+
+El temporizador del agente funciona con el panel cerrado. Al iniciar sesión, el panel carga el último informe y busca uno nuevo cada minuto mientras está abierto. Si hay parches pendientes, muestra una solicitud en texto para revisarlos y aplicarlos. La app genera el mismo mensaje en español con eSpeak NG, incluido en la imagen. Para una ejecución sin contenedor, instalá el paquete espeak-ng en el sistema que ejecuta Node.js.
+
+El botón **Escuchar aviso** reproduce el mensaje. **Activar avisos por voz** habilita también la lectura de avisos nuevos durante la sesión, cuando el navegador permite reproducir audio. La voz requiere que el panel permanezca abierto y autenticado. La reproducción es una notificación. La aplicación de parches sigue la política por servidor.
