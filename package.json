@@ -13,7 +13,8 @@
     "start": "tsx services/orchestrator/server.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "test:integration": "node --import tsx --test tests/integration/*.test.ts",
-    "check": "npm run typecheck && npm test"
+    "licenses": "node scripts/check-licenses.mjs",
+    "check": "npm run licenses && npm run typecheck && npm test"
   },
   "dependencies": {
     "fastify": "^5.12.8",

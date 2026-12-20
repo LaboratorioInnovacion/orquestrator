@@ -32,7 +32,7 @@ def bulletin(url):
 
 
 def validate(hosts):
-    if not isinstance(hosts, dict) or not hosts or len(hosts) > 100:
+    if not isinstance(hosts, dict) or not hosts:
         raise ValueError('invalid inventory')
     for name, mode in hosts.items():
         if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}', name) or mode not in ('check', 'patch'):

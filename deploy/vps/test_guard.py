@@ -5,6 +5,12 @@ import node
 
 
 class GuardTest(unittest.TestCase):
+    def test_large_inventory_preserves_maintenance_order(self):
+        hosts = {f'node{i}': 'check' for i in range(150)}
+        with patch('fleet.bulletin', return_value=[]), patch('fleet.run_node', return_value={}) as run:
+            fleet.collect(hosts)
+        self.assertEqual([call.args[0] for call in run.call_args_list], list(hosts))
+
     def test_inventory(self):
         for invalid in ({'-O': 'patch'}, {'a b': 'check'}, {'a': 'shell'}, {}):
             with self.assertRaises(ValueError):

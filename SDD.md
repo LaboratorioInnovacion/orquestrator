@@ -93,3 +93,13 @@ Compose con PostgreSQL y API, versiones fijadas, puerto en loopback por defecto 
 ## 12. Operador de mantenimiento de VPS
 
 El principal ejecuta un temporizador de systemd independiente de la inferencia. El inventario autorizado determina los destinos SSH y la política por servidor. Los foros aportan información y APT verifica el origen de los paquetes. La aplicación de parches requiere autorización local y selección en el inventario. El panel consulta el informe autenticado. El [procedimiento de operación](docs/VPS.md) define permisos, horarios, límites y revocación.
+
+## 13. Código abierto y autonomía operativa
+
+El despliegue de referencia debe permitir administrar todos los VPS registrados sin cuotas comerciales por servidor, activaciones, suscripciones ni servicios propietarios obligatorios. El propietario controla los datos, las credenciales, la infraestructura y las políticas de actualización. Se mantienen los límites operativos de presupuesto y concurrencia. El inventario se procesa secuencialmente y su duración depende de la flota.
+
+El mantenimiento básico utiliza OpenSSH, APT, unattended-upgrades y systemd. El inventario y la aplicación de parches funcionan sin inferencia. La integración de PatchMon Community y Wazuh se evaluará mediante sus interfaces públicas como servicios separados. Antes de delegar parches se debe asignar una única autoridad de actualización por servidor. Los avisos de una vulnerabilidad y los paquetes con actualización disponible son datos distintos.
+
+La IA debe admitir inferencia autohospedada. La selección de modelo requiere revisar por separado el código del servidor, los pesos, las condiciones de uso y la disponibilidad de los materiales de entrenamiento. Un servidor abierto por sí solo no acredita que el modelo sea abierto.
+
+El control de dependencias se describe en [Código abierto](docs/OPEN_SOURCE.md).

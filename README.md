@@ -55,3 +55,5 @@ Para iniciar localmente, exportar `DATABASE_URL`, `ORCHESTRATOR_TOKEN` y las var
 ## Mantenimiento de servidores
 
 El [agente de seguridad para VPS Ubuntu](docs/VPS.md) consulta diariamente avisos y foros, comprueba parches locales y remotos por SSH y permite activar actualizaciones de seguridad por servidor. Su instalación en el host es independiente del arranque de Compose.
+
+El [criterio de código abierto y autonomía](docs/OPEN_SOURCE.md) cubre la selección de componentes y el control local de licencias con `npm run licenses`.
