@@ -59,7 +59,7 @@ def maintenance(mode):
                 raise RuntimeError('unexpected APT policy')
             command(['/usr/bin/unattended-upgrade'], policy)
             after = inventory(codename)
-    return dict(os=release['PRETTY_NAME'], mode=mode, before=before, pending=after,
+    return dict(os=release['PRETTY_NAME'], release=codename, mode=mode, before=before, pending=after,
                 rebootRequired=Path('/var/run/reboot-required').exists())
 
 

@@ -31,6 +31,70 @@ def bulletin(url):
                  date=(item.findtext('pubDate') or '')[:80]) for item in items[:10]]
 
 
+def ubuntu_notices(release):
+    url = f'https://ubuntu.com/security/notices.json?release={release}&limit=50'
+    with urllib.request.urlopen(url, timeout=20) as response:
+        if urlparse(response.url).scheme != 'https':
+            raise ValueError('insecure redirect')
+        data = response.read(4_000_001)
+    if len(data) > 4_000_000:
+        raise ValueError('notice response too large')
+
+    index = {}
+    for notice in json.loads(data)['notices']:
+        notice_id = notice['id']
+        if notice.get('is_hidden') or not re.fullmatch(r'USN-[0-9]+-[0-9]+', notice_id):
+            continue
+        cves = sorted({cve for cve in notice.get('cves_ids', [])
+                       if re.fullmatch(r'CVE-[0-9]{4}-[0-9]{4,}', cve)})
+        for package in notice.get('release_packages', {}).get(release, []):
+            if package.get('is_source') is not False or package.get('pocket') not in (None, '', 'security'):
+                continue
+            index.setdefault(package['name'], []).append(dict(
+                id=notice_id, fixed=package['version'], cves=cves))
+    return index
+
+
+def match_notices(package, index, compare):
+    name = package['package'].split(':', 1)[0]
+    matches = {}
+    for notice in index.get(name, []):
+        fixed = notice['fixed']
+        if compare(package['installed'], fixed) < 0 and compare(fixed, package['security']) <= 0:
+            matches[notice['id']] = notice
+    return list(matches.values())
+
+
+def enrich_advisories(report):
+    indexes = {}
+    for entry in report['hosts'].values():
+        result = entry.get('result')
+        if not result or not result['pending']:
+            continue
+        release = result.get('release')
+        if release not in ('jammy', 'noble'):
+            result['advisoryStatus'] = 'unsupported'
+            continue
+        if release not in indexes:
+            try:
+                import apt_pkg
+                apt_pkg.init()
+                indexes[release] = (ubuntu_notices(release), apt_pkg.version_compare)
+            except Exception:
+                indexes[release] = None
+        context = indexes[release]
+        if context is None:
+            result['advisoryStatus'] = 'unavailable'
+            continue
+        try:
+            matches = [match_notices(package, *context) for package in result['pending']]
+            for package, related in zip(result['pending'], matches):
+                package['advisories'] = related
+            result['advisoryStatus'] = 'recent'
+        except (KeyError, TypeError, ValueError):
+            result['advisoryStatus'] = 'unavailable'
+
+
 def validate(hosts):
     if not isinstance(hosts, dict) or not hosts:
         raise ValueError('invalid inventory')
@@ -47,7 +111,10 @@ def run_node(name, mode):
              '-oForwardAgent=no', '-oRequestTTY=no', name, mode])
     out = subprocess.run(args, timeout=1800, check=True, capture_output=True, stdin=subprocess.DEVNULL)
     report = json.loads(out.stdout)
-    if report['mode'] != mode or not isinstance(report['pending'], list):
+    if report['mode'] != mode or not isinstance(report['pending'], list) or any(
+            not isinstance(pkg, dict) or not all(isinstance(pkg.get(key), str)
+                                                for key in ('package', 'installed', 'security'))
+            for pkg in report['pending']):
         raise ValueError('invalid report')
     return report
 
@@ -70,6 +137,7 @@ def collect(hosts):
         except Exception:
             report['hosts'][name] = dict(policy=policy, error='Verificar conexión, permisos y registro de APT')
             suspended = True
+    enrich_advisories(report)
     return report
 
 

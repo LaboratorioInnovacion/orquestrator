@@ -29,7 +29,28 @@ $('vps-refresh').onclick = async () => {
       const r = entry.result;
       append('p', [r.os, r.mode === 'patch' ? 'Mantenimiento' : 'Solo consulta',
         r.pending.length + ' parches pendientes', r.rebootRequired && 'Reinicio pendiente'].filter(Boolean).join(' · '));
-      for (const pkg of r.pending) append('div', pkg.package + ' ' + pkg.installed + ' → ' + pkg.security + (pkg.held ? ' (retenido)' : ''));
+      if (r.pending.length) {
+        const advisoryLabels = {
+          recent: 'Cruce con los últimos 50 avisos de Ubuntu. Una fila sin avisos puede tener avisos anteriores.',
+          unavailable: 'No se pudieron consultar los avisos de Ubuntu.',
+          unsupported: 'El servidor no informó una versión compatible con el cruce de avisos.'
+        };
+        append('p', advisoryLabels[r.advisoryStatus] ?? 'Informe anterior sin avisos vinculados.');
+      }
+      for (const pkg of r.pending) {
+        append('div', pkg.package + ' ' + pkg.installed + ' → ' + pkg.security + (pkg.held ? ' (retenido)' : ''));
+        const notices = document.createElement('ul');
+        for (const notice of pkg.advisories ?? []) {
+          const item = document.createElement('li');
+          const link = document.createElement('a');
+          link.href = 'https://ubuntu.com/security/notices/' + encodeURIComponent(notice.id);
+          link.textContent = notice.id;
+          item.append(link, ' · Corrección en ' + notice.fixed);
+          if (notice.cves.length) item.append(' · ' + notice.cves.join(', '));
+          notices.append(item);
+        }
+        if (notices.childElementCount) box.append(notices);
+      }
     }
     for (const [source, feed] of Object.entries(report.feeds)) {
       append('h3', new URL(source).hostname);

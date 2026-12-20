@@ -61,3 +61,9 @@ docker compose -f compose.yaml -f deploy/vps/compose.vps.yaml up -d --build
 ```
 
 En el panel autenticado, abrir Seguridad de los VPS y consultar el último informe. La ruta GET /api/v1/vps/report requiere el token del propietario y marca como antiguos los informes con más de 30 horas. La sección aparece solo cuando VPS_REPORT_DIR está configurado. El panel no ejecuta comandos SSH.
+
+## Avisos por paquete
+
+El informe cruza los paquetes pendientes con los últimos 50 avisos publicados por Ubuntu para cada versión presente en la flota. Un aviso se vincula cuando identifica el paquete binario y la versión instalada es anterior a la corrección, con una actualización disponible que alcanza esa corrección. El panel muestra el enlace al aviso y sus identificadores CVE cuando están publicados.
+
+El cruce es informativo y acotado a avisos recientes. Pueden faltar avisos anteriores, vulnerabilidades sin un parche disponible y paquetes que no aparecen en el repositorio estándar de seguridad. Si la API de Canonical no responde, el inventario APT sigue disponible. Tras actualizar el agente principal, reinstalá también el agente en los satélites para que reporten la versión de Ubuntu.
