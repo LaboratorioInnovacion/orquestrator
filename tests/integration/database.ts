@@ -1,9 +1,11 @@
-import { Store,id } from '../../packages/database/store.ts';
-export async function isolatedDatabase(url:string) {
-  const admin=new Store(url);
-  const schema='test_'+id().replaceAll('-','');
-  await admin.pool.query(`CREATE SCHEMA ${schema}`);
-  const scoped=new URL(url);scoped.searchParams.set('options',`-c search_path=${schema}`);
-  const store=new Store(scoped.href);
-  return {store,url:scoped.href,async close(){await store.pool.end();await admin.pool.query(`DROP SCHEMA ${schema} CASCADE`);await admin.pool.end();}};
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../../packages/database/store.ts';
+
+export async function isolatedDatabase() {
+  const directory = await mkdtemp(join(tmpdir(), 'orquestrator-test-'));
+  const path = join(directory, 'test.sqlite');
+  const store = new Store(path);
+  return {store, path, async close() { await store.close(); await rm(directory, {recursive: true}); }};
 }

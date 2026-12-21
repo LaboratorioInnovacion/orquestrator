@@ -6,9 +6,9 @@ Esta matriz distingue implementación local de validación con un modelo real. E
 | --- | --- | --- |
 | Perfiles de agentes | Coordinator/researcher/executor/reviewer con misión y catálogo | Código propio; perfiles estáticos |
 | Planificación | Objetivo crea coordinador; propose_plan valida y publica DAG | Proveedor determinista local; aceptación humana registra plan |
-| Sesiones | Intento, historial, herramientas, checkpoints y consulta | PostgreSQL real; no se conserva razonamiento privado |
+| Sesiones | Intento, historial, herramientas, checkpoints y consulta | SQLite real; no se conserva razonamiento privado |
 | Delegación | Coordinador propone tareas; scheduler central despacha | DAG; no árbol ilimitado de subagentes |
-| Paralelismo | Transacción con lock global; límites 3/2 | Claims concurrentes probados con PostgreSQL |
+| Paralelismo | Transacción con lock global; límites 3/2 | Claims concurrentes probados con SQLite |
 | Dependencias | Esperan aceptación; fallo bloquea descendientes | Fan-in/fan-out probados |
 | Revisión | Propietario registra evidencia/defectos; máximo 3 intentos | CAS por versión, decisiones concurrentes probadas |
 | Comunicación | Mensajes/handoffs correlacionados y preguntas al propietario | Handoff informa contexto; no reasigna por sí solo |
@@ -32,3 +32,5 @@ Esta matriz distingue implementación local de validación con un modelo real. E
 Los límites avanzados del documento original no se habilitan por analogía con OpenClaw. Falta implementar y probar cada integración antes de declararla soportada.
 
 El mantenimiento de VPS Ubuntu es una capacidad específica de host, independiente de los nodos de ejecución general. Incluye consulta local y SSH restringido, boletines diarios, parches optativos y reporte en el panel. Se probó APT en Ubuntu 24.04 aislado. Quedan pendientes la validación en 22.04, SSH entre VPS reales y la consulta en vivo de los RSS desde el principal.
+
+Engram 3.8.0 guarda como memoria local los pedidos y las respuestas finales de nuevas ejecuciones con entrega. El agente consulta recuerdos recientes del mismo proyecto y los recibe como datos. SQLite conserva el historial operativo completo, incluso si Engram está temporalmente inaccesible.

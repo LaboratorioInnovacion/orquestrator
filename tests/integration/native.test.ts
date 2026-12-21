@@ -8,14 +8,13 @@ import { Worker } from '../../services/runtime/worker.ts';
 import { executeTool } from '../../services/runtime/tools.ts';
 import { tickAutomations } from '../../services/orchestrator/automations.ts';
 import type { ChatMessage,ModelProvider } from '../../services/runtime/model.ts';
-const url=process.env.TEST_DATABASE_URL;
 const token='integration-test-owner-token-at-least-32';
 const headers={authorization:`Bearer ${token}`};
 const makeTask=(key:string,dependsOn:string[]=[])=>({key,role:'executor',dependsOn,deliverable:`${key}.md`,criteria:['Contenido verificable']});
 const plan=(tasks=[makeTask('a')])=>({objective:'Crear informe',revision:1,tasks});
 
-test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
-  const database=await isolatedDatabase(url!);const store=database.store;await store.migrate();
+test('native orchestration with SQLite',async t=>{
+  const database=await isolatedDatabase();const store=database.store;await store.migrate();
   const app=buildApp({token,store,runtimeEnabled:true});
   const projectIds:string[]=[];
   t.after(async()=>{await app.close();await database.close();});
@@ -63,6 +62,7 @@ test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
     await worker.run(review!,new AbortController().signal);
     snapshot=await store.snapshot(projectId);
     const task=snapshot.tasks.find(task=>task.key==='review');
+    assert.ok(task);
     const detail=(await app.inject({url:`/api/v1/tasks/${task.id}`,headers})).json();
     assert.equal(detail.attempts.length,1);assert.ok(detail.attempts[0].checkpoint.length>=4);
     const file=detail.artifacts.find((a:any)=>a.name==='report.md');
@@ -82,14 +82,14 @@ test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
     await worker.run(ctx!,new AbortController().signal);
     const other=await project();
     const response=await app.inject({url:`/api/v1/projects/${other.projectId}/memories`,headers});assert.deepEqual(response.json().memories,[]);
-    await store.pool.query("UPDATE tasks SET status='completed' WHERE project_id=$1",[projectId]);
+    await store.query("UPDATE tasks SET status='completed' WHERE project_id=$1",[projectId]);
   });
   await t.test('approval is exact, expires and resolves only once',async()=>{
     const {projectId}=await project();await addPlan(projectId);await resume(projectId);
     const approvalModel:ModelProvider={name:'approval-contract',async complete(){return {tokens:50,message:{role:'assistant',tool_calls:[{id:id(),type:'function',function:{name:'request_approval',arguments:JSON.stringify({action:'Publicar borrador',parameters:{destination:'test-only'}})}}]}};}};
     const approvalWorker=new Worker(store,approvalModel);
     const ctx=await approvalWorker.claim();assert.ok(ctx);await approvalWorker.run(ctx!,new AbortController().signal);
-    const approval=(await store.pool.query('SELECT * FROM approvals WHERE task_id=$1',[ctx!.taskId])).rows[0];
+    const approval=(await store.query('SELECT * FROM approvals WHERE task_id=$1',[ctx!.taskId])).rows[0];
     const wrong=await app.inject({method:'POST',url:`/api/v1/approvals/${approval.id}/resolve`,headers,payload:{version:1,actionHash:'0'.repeat(64),decision:'approved'}});assert.equal(wrong.statusCode,409);
     const results=await Promise.all([1,2].map(()=>app.inject({method:'POST',url:`/api/v1/approvals/${approval.id}/resolve`,headers,payload:{version:1,actionHash:approval.action_hash,decision:'denied'}})));
     assert.deepEqual(results.map(r=>r.statusCode).sort(),[200,409]);
@@ -97,33 +97,33 @@ test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
   await t.test('expired lease requires reconciliation; budget remains reserved',async()=>{
     const {projectId}=await project();await addPlan(projectId);await resume(projectId);
     const ctx=await worker.claim();assert.ok(ctx);
-    await store.pool.query("UPDATE attempts SET lease_until=now()-interval '1 second' WHERE id=$1",[ctx!.attemptId]);
+    await store.query("UPDATE attempts SET lease_until=utc_now(-1) WHERE id=$1",[ctx!.attemptId]);
     await worker.recover();
     const snapshot=await store.snapshot(projectId);const task=snapshot.tasks[0];
     assert.equal(task.status,'needs_reconciliation');assert.equal(await worker.claim(),null);
     const retry=await app.inject({method:'POST',url:`/api/v1/tasks/${task.id}/retry`,headers,payload:{version:task.version,reconciled:true,evidence:'Proveedor de prueba confirma ausencia de efectos externos.'}});
     assert.equal(retry.statusCode,200,retry.body);
     const renewed=await store.snapshot(projectId);assert.equal(renewed.project.reserved,'0');assert.equal(renewed.project.consumed,'16000');
-    await store.pool.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
+    await store.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
   });
   await t.test('automation occurrence is deduplicated and never overlaps',async()=>{
     const {projectId}=await project();await resume(projectId);
     const response=await app.inject({method:'POST',url:`/api/v1/projects/${projectId}/automations`,headers,payload:{name:'Intervalo',timezone:'America/Argentina/Catamarca',intervalSeconds:60,plan:plan()}});
     assert.equal(response.statusCode,201,response.body);const automationId=response.json().automationId;
-    await store.pool.query("UPDATE automations SET paused=false,next_at=now()-interval '1 minute' WHERE id=$1",[automationId]);
+    await store.query("UPDATE automations SET paused=false,next_at=utc_now(-60) WHERE id=$1",[automationId]);
     await Promise.all([tickAutomations(store),tickAutomations(store)]);
     assert.equal((await store.snapshot(projectId)).plans.length,1);
-    const occurrences=(await store.pool.query('SELECT * FROM occurrences WHERE automation_id=$1',[automationId])).rows;assert.equal(occurrences.length,1);
-    await store.pool.query("UPDATE automations SET next_at=now()-interval '1 minute' WHERE id=$1",[automationId]);await tickAutomations(store);
+    const occurrences=(await store.query('SELECT * FROM occurrences WHERE automation_id=$1',[automationId])).rows;assert.equal(occurrences.length,1);
+    await store.query("UPDATE automations SET next_at=utc_now(-60) WHERE id=$1",[automationId]);await tickAutomations(store);
     assert.equal((await store.snapshot(projectId)).plans.length,1);
-    await store.pool.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
+    await store.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
   });
   await t.test('events replay cursor is monotonic and snapshot is durable across Store instances',async()=>{
     const {projectId}=await project();
     const first=(await app.inject({url:`/api/v1/events?projectId=${projectId}`,headers})).json();
     assert.ok(first.events.length>0);
     const next=(await app.inject({url:`/api/v1/events?projectId=${projectId}&cursor=${first.cursor}`,headers})).json();assert.equal(next.events.length,0);
-    const reopened=new Store(database.url);assert.equal((await reopened.snapshot(projectId)).project.id,projectId);await reopened.pool.end();
+    const reopened=new Store(database.path);assert.equal((await reopened.snapshot(projectId)).project.id,projectId);await reopened.close();
   });
   await t.test('objective creates a coordinator and owner acceptance registers the proposed DAG',async()=>{
     const body={source:'integration',externalId:id(),name:'Planificación',objective:'Comparar opciones',tokenLimit:1_000_000,planAutomatically:true};
@@ -137,15 +137,16 @@ test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
     const snapshot=await store.snapshot(projectId);const task=snapshot.tasks[0];assert.equal(task.status,'reviewing');assert.equal(snapshot.plans.length,1);
     const accepted=await app.inject({method:'POST',url:`/api/v1/tasks/${task.id}/review`,headers,payload:{version:task.version,decision:'accept',evidence:'DAG, criterios y alcance comprobados.'}});
     assert.equal(accepted.statusCode,200,accepted.body);assert.equal((await store.snapshot(projectId)).plans.length,2);
-    await store.pool.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
+    await store.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
   });
   await t.test('cancellation propagates descendants; exhausted budget admits no inference',async()=>{
     const {projectId}=await project();await addPlan(projectId,plan([makeTask('a'),makeTask('b',['a'])]));await resume(projectId);
-    await store.pool.query('UPDATE projects SET token_limit=1000 WHERE id=$1',[projectId]);
+    await store.query('UPDATE projects SET token_limit=1000 WHERE id=$1',[projectId]);
     assert.equal(await worker.claim(),null);
     const budget=await app.inject({method:'POST',url:`/api/v1/projects/${projectId}/budget`,headers,payload:{expectedTokenLimit:1000,tokenLimit:100000}});assert.equal(budget.statusCode,200,budget.body);
     const stale=await app.inject({method:'POST',url:`/api/v1/projects/${projectId}/budget`,headers,payload:{expectedTokenLimit:1000,tokenLimit:200000}});assert.equal(stale.statusCode,409);
     const task=(await store.snapshot(projectId)).tasks.find(t=>t.key==='a');
+    assert.ok(task);
     const result=await app.inject({method:'POST',url:`/api/v1/tasks/${task.id}/cancel`,headers,payload:{version:task.version}});
     assert.equal(result.statusCode,200,result.body);assert.equal(result.json().tasks.length,2);
     assert.ok((await store.snapshot(projectId)).tasks.every(t=>t.status==='cancelled'));
@@ -172,7 +173,7 @@ test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
     const answer=await app.inject({method:'POST',url:`/api/v1/tasks/${task.id}/input`,headers,payload:{version:task.version,content:'Markdown con fuentes.'}});assert.equal(answer.statusCode,200,answer.body);
     const continued=await worker.claim();assert.ok(continued);assert.ok(continued!.dependencyContext.includes('Markdown con fuentes.'));
     await worker.run(continued!,new AbortController().signal);
-    await store.pool.query("UPDATE tasks SET status='completed' WHERE id=$1",[task.id]);
+    await store.query("UPDATE tasks SET status='completed' WHERE id=$1",[task.id]);
   });
   await t.test('SSE delivers committed events and closes after client abort',async()=>{
     const {projectId}=await project();
@@ -185,5 +186,5 @@ test('native orchestration with real PostgreSQL', {skip:!url},async t=>{
     controller.abort();await reader.cancel().catch(()=>{});
   });
   // Retain no test work that a running worker could accidentally admit.
-  for(const projectId of projectIds) await store.pool.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
+  for(const projectId of projectIds) await store.query('UPDATE projects SET paused=true WHERE id=$1',[projectId]);
 });

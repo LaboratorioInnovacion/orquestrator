@@ -10,7 +10,7 @@ El producto es un **orquestador propio, similar en capacidades a OpenClaw**. No 
 
 Recibir objetivos, convertirlos en planes verificables, asignar agentes especializados y ejecutar trabajo independiente en paralelo respetando dependencias. Conservar sesiones, memoria, mensajes, archivos, aprobaciones, uso y evidencia. El propietario puede pausar, cancelar, corregir, revisar y reintentar trabajo. El runtime es responsable de las llamadas a modelos y herramientas; el scheduler es la única autoridad de admisión.
 
-Instalación inicial: propietario único, acceso privado, VPS Ubuntu, Docker Compose y PostgreSQL. Fechas UTC; presentación con zona explícita. Las funciones avanzadas se habilitan por capacidad real. No afirmar que todas están terminadas por existir un contrato.
+Instalación inicial: propietario único, acceso privado, VPS Ubuntu, Docker Compose y SQLite. Fechas UTC; presentación con zona explícita. Las funciones avanzadas se habilitan por capacidad real. No afirmar que todas están terminadas por existir un contrato.
 
 ## 3. Arquitectura
 
@@ -19,12 +19,12 @@ Instalación inicial: propietario único, acceso privado, VPS Ubuntu, Docker Com
 - Scheduler propio: DAG, límites globales/especialistas, exclusión de workspace, pausa y bloqueo por dependencias.
 - Runtime propio: perfiles, sesiones, bucle modelo/herramientas, límites de pasos y tokens, cancelación y checkpoints.
 - Proveedor de modelos: API de chat compatible con OpenAI configurable, sin dependencia de una suscripción de chat. No incluye credenciales ni presupuesto gratuito.
-- PostgreSQL: objetivos, planes versionados, tareas, intentos, checkpoints, memoria, entregables, aprobaciones, eventos y auditoría.
+- SQLite: objetivos, planes versionados, tareas, intentos, checkpoints, memoria, entregables, aprobaciones, eventos y auditoría.
 - Herramientas propias: lectura/escritura aislada y memoria; capacidades externas solo con implementación y autoridad explícitas.
 - Panel web propio: objetivos, tareas, eventos y resultados. My Virtual Office deja de ser dependencia; cualquier puente futuro es opcional.
 - Operación: migraciones, salud, contenedores, CI, copias y recuperación documentada.
 
-OpenClaw es referencia de producto, no motor, librería obligatoria ni protocolo del sistema. No copiar código upstream ni afirmar compatibilidad no probada. PostgreSQL se usa con SQL versionado y pg inicialmente; Prisma queda como decisión sustituida para evitar dos mecanismos de migración.
+OpenClaw es referencia de producto, no motor, librería obligatoria ni protocolo del sistema. No copiar código upstream ni afirmar compatibilidad no probada. SQLite se usa con SQL versionado y transacciones de escritura inmediatas. Engram conserva memoria de conversaciones por proyecto.
 
 ## 4. Dominio y contratos
 
@@ -72,12 +72,12 @@ Eventos durables con secuencia, timestamp UTC y correlación. SSE reanudable med
 
 Panel propio accesible por teclado: proyectos, planes, estado textual de agentes/tareas, historial, entregables y acciones del propietario. No animar trabajo inexistente. No reutilizar la oficina AGPL como dependencia implícita.
 
-Compose con PostgreSQL y API, versiones fijadas, puerto en loopback por defecto y secretos por entorno. CI: tipos, unitarias y pruebas con PostgreSQL aislado. Backup consistente con pg_dump; restauración en DB separada, sin reanudar efectos ambiguos automáticamente. Producción requiere salud, revisión de cambios y restauración probada. Presupuesto y destinos reales requieren configuración explícita.
+Compose con SQLite y API, versiones fijadas, puerto en loopback por defecto y secretos por entorno. CI: tipos, unitarias y pruebas con SQLite aislado. Backup consistente mediante la API de SQLite; restauración en DB separada, sin reanudar efectos ambiguos automáticamente. Producción requiere salud, revisión de cambios y restauración probada. Presupuesto y destinos reales requieren configuración explícita.
 
 ## 11. Aceptación
 
 - Plan inválido/cíclico rechazado antes de ejecución.
-- Persistencia y deduplicación demostradas con PostgreSQL real.
+- Persistencia y deduplicación demostradas con SQLite real.
 - Fan-out/fan-in, límites y workspace exclusivo verificados.
 - Bucle de modelo y herramientas probado con proveedor determinista local y, por separado, modelo real con presupuesto.
 - Revisión controla aceptación y desbloquea descendientes.

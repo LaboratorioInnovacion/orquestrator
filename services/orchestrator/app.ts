@@ -7,7 +7,7 @@ import { registerRoutes } from './routes.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePlan } from '../../packages/contracts/plan.ts';
 
-export function buildApp({ token, logger = false, store, runtimeEnabled = false, webhookSecret }: { token: string; logger?: boolean; store?: Store; runtimeEnabled?: boolean; webhookSecret?: string }) {
+export function buildApp({ token, logger = false, store, runtimeEnabled = false, conversationMemory = false, webhookSecret }: { token: string; logger?: boolean; store?: Store; runtimeEnabled?: boolean; conversationMemory?: boolean; webhookSecret?: string }) {
   if (token.length < 32 || token.trim() !== token) throw new Error('ORCHESTRATOR_TOKEN requiere al menos 32 caracteres sin espacios exteriores.');
   const app = Fastify({
     logger: logger ? { redact: ['req.headers.authorization'], level: 'info' } : false,
@@ -26,14 +26,14 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
   app.get('/api/v1/health/live', async () => ({ status: 'alive' }));
   app.get('/api/v1/health/ready', async (_request, reply) => {
     let database = false;
-    try { if (store) { await store.pool.query('SELECT 1'); database = true; } } catch {}
+    try { if (store) { await store.query('SELECT 1'); database = true; } } catch {}
     const ready = database && runtimeEnabled;
     return reply.code(ready ? 200 : 503).send({ status: ready ? 'ready' : 'not_ready', admission: ready,
       reasons: [...(database ? [] : ['database_not_configured_or_unavailable']), ...(runtimeEnabled ? [] : ['model_not_configured'])] });
   });
   app.get('/api/v1/capabilities', async () => ({
     engine: 'orquestrator-native', planValidation: true, persistence: !!store, dispatch: !!store && runtimeEnabled,
-    features: { sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
+    features: { conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
       vpsReport: !!process.env.VPS_REPORT_DIR, remoteNodes: false, acp: false, multimedia: false, automaticFallback: false },

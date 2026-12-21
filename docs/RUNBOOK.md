@@ -4,7 +4,7 @@
 
 Seguir README y .env.example. Usar credenciales separadas, proveedor de modelo con tools y presupuesto explícito. Compose aplica migraciones al iniciar; falla si cambia el checksum de una migración aplicada. No editar migraciones aplicadas; añadir una versión nueva.
 
-Solo se publica loopback. Para acceso remoto usar túnel o el proxy privado existente con TLS. No exponer PostgreSQL. Las imágenes no utilizan latest; la API corre como usuario node, sin capabilities, filesystem de contenedor de solo lectura y tmpfs temporal.
+Solo se publica loopback. Para acceso remoto usar túnel o el proxy privado existente con TLS. SQLite persiste en el volumen de datos. Engram escucha en el loopback privado del proceso con un token generado al arrancar. Las imágenes no utilizan latest; la API corre como usuario node, sin capabilities, filesystem de contenedor de solo lectura y tmpfs temporal.
 
 `health/live` confirma el proceso. `health/ready` autenticado exige DB accesible y configuración de modelo; **no certifica que credenciales o cuota del proveedor funcionen**. Sin modelo, el panel/gestión persisten y el worker permanece apagado.
 
@@ -16,17 +16,30 @@ Leases de 3 minutos se renuevan en checkpoints. Ante expiración, la tarea queda
 
 Entregas requieren revisión; waiting_approval/reviewing/needs_reconciliation retienen capacidad de admisión por diseño conservador. Expiración de aprobación bloquea tarea. Las correcciones y continuaciones tienen límite de tres intentos. Detener el proceso envía abort y deja lo ambiguo para reconciliación.
 
+## Pasar una instalación existente a SQLite
+
+Detené el orquestador anterior para congelar escrituras. Conservá su volumen PostgreSQL y mantené la base anterior disponible durante la exportación. Estos comandos se ejecutan desde una máquina con Node, las dependencias del repositorio y el cliente `psql`. Configurá la conexión al origen con las variables estándar de PostgreSQL o con un servicio de `pg_service.conf`.
+
+```sh
+umask 077
+npm run --silent db:import -- --export-sql > exportar.sql
+psql -XqAt -v ON_ERROR_STOP=1 -f exportar.sql > export.json
+npm run db:import -- export.json ./data/orquestrator.sqlite
+```
+
+El importador exige una base sin datos de negocio. Conserva identificadores, intentos, eventos, conversaciones y artefactos. Deja pausados los proyectos y automatizaciones, y pone los intentos que estaban en curso en reconciliación. Revisá el resultado antes de apuntar la aplicación a esa base. Para Compose, colocá el archivo en el volumen `orquestrator-data` como `orquestrator.sqlite` con acceso de escritura para el usuario `node` del contenedor. Los historiales anteriores siguen accesibles desde SQLite y las nuevas conversaciones del agente pueden añadir memoria a Engram.
+
 ## Backups
 
 ```sh
 mkdir -p work/backups
-sh scripts/operations/backup.sh work/backups/orquestrator.dump
-sh scripts/operations/restore.sh work/backups/orquestrator.dump restore_verificacion
+sh scripts/operations/backup.sh work/backups/orquestrator.sqlite
+sh scripts/operations/restore.sh work/backups/orquestrator.sqlite restore_verificacion.sqlite
 ```
 
-pg_dump en formato custom conserva tablas, sesiones, eventos y artefactos. Los scripts no imprimen credenciales y crean archivos privados. El propietario debe cifrar y copiar diariamente fuera del host. No hay destino remoto/cifrado automático configurado.
+El respaldo en línea de SQLite conserva tablas, sesiones, eventos y artefactos. La restauración crea una base separada en el volumen. Antes de apuntar un worker a una copia, pausar proyectos y automatizaciones y reconciliar ejecuciones interrumpidas.
 
-Restore crea una base nueva con prefijo restore_; no sobrescribe producción. Verificar cantidades, relaciones, historial y checksums. No iniciar workers contra la copia sin pausar proyectos/automatizaciones y reconciliar ejecuciones. Una restauración no debe reproducir acciones antiguas.
+Para respaldar también Engram, detené la aplicación y copiá el directorio `engram` completo del volumen junto con el archivo principal. Esto conserva juntos los archivos de la base y su registro WAL. Guardá las copias en almacenamiento protegido.
 
 ## Construcción en Cloud
 

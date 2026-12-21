@@ -12,3 +12,9 @@ coverage/
 __pycache__/
 deploy/vps/inventory.json
 deploy/vps/ssh_config
+
+/data/
+
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

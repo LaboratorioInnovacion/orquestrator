@@ -5,8 +5,8 @@ import { chromium } from 'playwright-core';
 import { Store } from '../../packages/database/store.ts';
 import { buildApp } from '../../services/orchestrator/app.ts';
 
-test('owner can create an objective from the web panel', {skip:!process.env.TEST_DATABASE_URL||!process.env.CHROMIUM_PATH},async t=>{
-  const database=await isolatedDatabase(process.env.TEST_DATABASE_URL!);const store=database.store;await store.migrate();
+test('owner can create an objective from the web panel', {skip:!process.env.CHROMIUM_PATH},async t=>{
+  const database=await isolatedDatabase();const store=database.store;await store.migrate();
   const app=buildApp({token:'panel-test-owner-token-with-32-characters',store});
   const address=await app.listen({host:'127.0.0.1',port:0});
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});

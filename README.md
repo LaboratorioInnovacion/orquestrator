@@ -8,7 +8,7 @@ Diseño vigente: [SDD 3.0](SDD.md). El SDD anterior se conserva como referencia 
 
 - Coordinador que propone un DAG a partir del objetivo y lo entrega para aceptación.
 - Runtime nativo con sesiones/checkpoints, bucle modelo/herramientas y perfiles de agente.
-- PostgreSQL: planes versionados, tareas, intentos, archivos, memoria, mensajes, eventos y auditoría.
+- SQLite: planes versionados, tareas, intentos, archivos, memoria, mensajes, eventos y auditoría.
 - Admisión transaccional: tres intentos activos, dos especialistas, dependencias aceptadas y pausa.
 - Archivos de texto aislados en base de datos, checksum y descarga autenticada por ID.
 - Revisión por propietario, correcciones limitadas y cancelación de descendientes.
@@ -26,7 +26,7 @@ No están implementados shell, navegador de agentes, canales de mensajería, mul
 cp .env.example .env
 ```
 
-Completar `ORCHESTRATOR_TOKEN` y `POSTGRES_PASSWORD` con valores distintos generados con `openssl rand -hex 32`. Configurar `MODEL_BASE_URL`, `MODEL_NAME` y, si corresponde, `MODEL_API_KEY` de un proveedor compatible con Chat Completions y herramientas. La URL base suele terminar en `/v1`. Usar HTTPS fuera de loopback.
+Completar `ORCHESTRATOR_TOKEN` con un valor generado con `openssl rand -hex 32`. Configurar `MODEL_BASE_URL`, `MODEL_NAME` y, si corresponde, `MODEL_API_KEY` de un proveedor compatible con Chat Completions y herramientas. La URL base suele terminar en `/v1`. Usar HTTPS fuera de loopback.
 
 ```sh
 docker compose up --build -d
@@ -38,7 +38,7 @@ Crear un objetivo y presupuesto; comienza pausado con una tarea de coordinador. 
 
 ## Desarrollo local
 
-Node 24.16+ de la rama 24 o >=26.1; PostgreSQL 17.
+Node 24.16+ de la rama 24 o >=26.1, con SQLite incluido.
 
 ```sh
 npm ci
@@ -46,9 +46,9 @@ npm run check
 npm run test:integration
 ```
 
-La integración requiere `TEST_DATABASE_URL` apuntando a una base aislada; sin ella se omite. La prueba de panel requiere además `CHROMIUM_PATH` a un Chromium instalado. Nunca usar una base de producción para pruebas.
+Las pruebas de integración crean bases SQLite temporales. Para ejecutar también las pruebas de navegador y memoria, configurar `CHROMIUM_PATH` y `TEST_ENGRAM_BINARY` con las rutas de Chromium y Engram 3.8.0.
 
-Para iniciar localmente, exportar `DATABASE_URL`, `ORCHESTRATOR_TOKEN` y las variables del modelo, y ejecutar `npm start`. Las migraciones versionadas se aplican antes de escuchar. `npm run db:migrate` permite aplicarlas por separado. Escucha en `127.0.0.1:3000` por defecto; `HOST` y `PORT` son configurables.
+Para iniciar localmente, exportar `ORCHESTRATOR_TOKEN` y las variables del modelo, y ejecutar `npm start`. Las migraciones versionadas se aplican antes de escuchar. `npm run db:migrate` permite aplicarlas por separado. Escucha en `127.0.0.1:3000` por defecto; `HOST` y `PORT` son configurables.
 
 [API](docs/API.md) · [Funciones](docs/FEATURES.md) · [Aceptación](docs/ACCEPTANCE.md) · [Operación](docs/RUNBOOK.md) · [Decisiones](docs/DECISIONS.md)
 
@@ -57,3 +57,5 @@ Para iniciar localmente, exportar `DATABASE_URL`, `ORCHESTRATOR_TOKEN` y las var
 El [agente de seguridad para VPS Ubuntu](docs/VPS.md) consulta diariamente avisos y foros, comprueba parches locales y remotos por SSH y permite activar actualizaciones de seguridad por servidor. Su instalación en el host es independiente del arranque de Compose.
 
 El [criterio de código abierto y autonomía](docs/OPEN_SOURCE.md) cubre la selección de componentes y el control local de licencias con `npm run licenses`.
+
+Compose activa Engram 3.8.0 para memoria de conversaciones por proyecto. El historial operativo se guarda en SQLite. Ambos persisten en el volumen `orquestrator-data`. Para ejecutar fuera de Compose, configurá `ENGRAM_BINARY` con la ruta del binario local y `SQLITE_PATH` para cambiar la ubicación de la base. La [guía de operación](docs/RUNBOOK.md) incluye la importación desde PostgreSQL.

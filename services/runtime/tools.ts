@@ -31,8 +31,8 @@ export async function artifact(store:Store,ctx:RunContext,name:string,content:st
   filename.parse(name);
   if(Buffer.byteLength(content)>100_000) throw new Error('Artefacto demasiado grande.');
   return store.tx(async c=>{
-    await c.query('SELECT pg_advisory_xact_lock(884023)');
-    const run=(await c.query('SELECT a.status,t.status AS task_status FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.task_id=$2 FOR UPDATE OF a,t',[ctx.attemptId,ctx.taskId])).rows[0];
+
+    const run=(await c.query('SELECT a.status,t.status AS task_status FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.task_id=$2',[ctx.attemptId,ctx.taskId])).rows[0];
     if(!run || run.status!=='running' || run.task_status!=='running') throw new Conflict('Intento sin autoridad vigente.');
     const artifactId=id();
     const row=(await c.query(`INSERT INTO artifacts(id,project_id,task_id,attempt_id,name,mime,content,checksum,size)
@@ -48,7 +48,7 @@ export async function executeTool(store:Store,ctx:RunContext,name:string,args:un
   const schema=toolSchemas[name as keyof typeof toolSchemas];
   const input=schema.parse(args) as Record<string,any>;
   if(name==='propose_plan') {
-    const task=(await store.pool.query('SELECT role FROM tasks WHERE id=$1',[ctx.taskId])).rows[0];
+    const task=(await store.query('SELECT role FROM tasks WHERE id=$1',[ctx.taskId])).rows[0];
     if(task?.role!=='coordinator') throw new Error('Solo el coordinador puede proponer planes.');
     const parsed=validatePlan(input.plan);
     if(!parsed.valid) return parsed;
@@ -56,27 +56,27 @@ export async function executeTool(store:Store,ctx:RunContext,name:string,args:un
   }
   if(name==='write_file') return artifact(store,ctx,input.name,input.content);
   return store.tx(async c=>{
-    await c.query('SELECT pg_advisory_xact_lock(884023)');
-    const run=(await c.query('SELECT a.status,t.status AS task_status FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.task_id=$2 FOR UPDATE OF a,t',[ctx.attemptId,ctx.taskId])).rows[0];
+
+    const run=(await c.query('SELECT a.status,t.status AS task_status FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.task_id=$2',[ctx.attemptId,ctx.taskId])).rows[0];
     if(!run || run.status!=='running' || run.task_status!=='running') throw new Conflict('Intento sin autoridad vigente.');
     if(name==='read_file') {
       const rows=(await c.query(`SELECT ar.name,ar.content,ar.checksum FROM artifacts ar JOIN tasks t ON t.id=ar.task_id
         WHERE ar.project_id=$1 AND ar.name=$2 AND (ar.attempt_id=$3 OR ar.task_id=$4 OR
         (t.status='completed' AND ar.attempt_id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY number DESC LIMIT 1) AND t.plan_id=(SELECT plan_id FROM tasks WHERE id=$4)
-        AND t.key IN (SELECT jsonb_array_elements_text(depends_on) FROM tasks WHERE id=$4))) LIMIT 5`,
+        AND t.key IN (SELECT value FROM tasks, json_each(tasks.depends_on) WHERE tasks.id=$4))) LIMIT 5`,
         [ctx.projectId,input.name,ctx.attemptId,ctx.taskId])).rows;
       return {files:rows};
     }
     if(name==='remember') {
-      await c.query('SELECT pg_advisory_xact_lock(884024)');
+
       const revision=Number((await c.query('SELECT COALESCE(MAX(revision),0)+1 AS n FROM memories WHERE project_id=$1 AND key=$2',[ctx.projectId,input.key])).rows[0].n);
       await c.query('INSERT INTO memories(id,project_id,key,content,source,author,revision) VALUES($1,$2,$3,$4,$5,$6,$7)',[id(),ctx.projectId,input.key,input.content,input.source,ctx.attemptId,revision]);
       await store.event(c,'memory.created',ctx.projectId,ctx.taskId,{key:input.key,revision});
       return {key:input.key,revision};
     }
-    if(name==='recall') return {entries:(await c.query(`SELECT * FROM (SELECT DISTINCT ON(key) key,content,source,revision,expires_at FROM memories
-      WHERE project_id=$1 ORDER BY key,revision DESC) current_memories
-      WHERE (expires_at IS NULL OR expires_at>now()) AND (strpos(lower(content),lower($2))>0 OR strpos(lower(key),lower($2))>0) LIMIT 10`,[ctx.projectId,input.query])).rows};
+    if(name==='recall') return {entries:(await c.query(`SELECT * FROM (SELECT m.key,m.content,m.source,m.revision,m.expires_at FROM memories m
+      WHERE m.project_id=$1 AND m.revision=(SELECT MAX(newer.revision) FROM memories newer WHERE newer.project_id=m.project_id AND newer.key=m.key) ORDER BY m.key) current_memories
+      WHERE (expires_at IS NULL OR expires_at>utc_now()) AND (instr(lower(content),lower($2))>0 OR instr(lower(key),lower($2))>0) LIMIT 10`,[ctx.projectId,input.query])).rows};
     if(name==='send_message') {
       const messageId=id();
       await c.query('INSERT INTO messages(id,project_id,task_id,sender,recipient,type,content,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
@@ -94,7 +94,7 @@ export async function executeTool(store:Store,ctx:RunContext,name:string,args:un
     }
     if(name==='request_approval') {
       const approvalId=id(); const actionHash=hash(JSON.stringify(input));
-      await c.query("INSERT INTO approvals(id,task_id,attempt_id,action,action_hash,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour')",[approvalId,ctx.taskId,ctx.attemptId,JSON.stringify(input),actionHash]);
+      await c.query("INSERT INTO approvals(id,task_id,attempt_id,action,action_hash,expires_at) VALUES($1,$2,$3,$4,$5,utc_now(3600))",[approvalId,ctx.taskId,ctx.attemptId,JSON.stringify(input),actionHash]);
       await c.query("UPDATE tasks SET status='waiting_approval',version=version+1 WHERE id=$1",[ctx.taskId]);
       await c.query("UPDATE attempts SET status='waiting_approval' WHERE id=$1",[ctx.attemptId]);
       await store.event(c,'approval.requested',ctx.projectId,ctx.taskId,{approvalId,actionHash});

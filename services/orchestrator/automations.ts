@@ -7,7 +7,7 @@ const timezone=z.string().refine(value=>{try{new Intl.DateTimeFormat('es',{timeZ
 export function registerAutomations(app:FastifyInstance,store:Store) {
   app.get('/api/v1/projects/:id/automations',async request=>{
     const projectId=z.object({id:z.string().uuid()}).parse(request.params).id;
-    return {automations:(await store.pool.query('SELECT * FROM automations WHERE project_id=$1 ORDER BY created_at',[projectId])).rows};
+    return {automations:(await store.query('SELECT * FROM automations WHERE project_id=$1 ORDER BY created_at',[projectId])).rows};
   });
   app.post('/api/v1/projects/:id/automations',async(request,reply)=>{
     const projectId=z.object({id:z.string().uuid()}).parse(request.params).id;
@@ -15,10 +15,10 @@ export function registerAutomations(app:FastifyInstance,store:Store) {
     const parsed=validatePlan(body.plan);
     if(!parsed.valid) return reply.code(422).send(parsed);
     const created=await store.tx(async c=>{
-      const project=(await c.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE',[projectId])).rows[0];
+      const project=(await c.query('SELECT id FROM projects WHERE id=$1',[projectId])).rows[0];
       if(!project) throw new Missing('Proyecto inexistente.');
       const automationId=id();
-      await c.query("INSERT INTO automations(id,project_id,name,timezone,interval_seconds,next_at,plan) VALUES($1,$2,$3,$4,$5,now()+$5::integer*interval '1 second',$6)",[automationId,projectId,body.name,body.timezone,body.intervalSeconds,JSON.stringify(parsed.plan)]);
+      await c.query("INSERT INTO automations(id,project_id,name,timezone,interval_seconds,next_at,plan) VALUES($1,$2,$3,$4,$5,utc_now($5),$6)",[automationId,projectId,body.name,body.timezone,body.intervalSeconds,JSON.stringify(parsed.plan)]);
       await store.audit(c,'automation.create',projectId,{automationId});
       return {automationId,paused:true,overlapPolicy:'skip',recoveryPolicy:'one_latest'};
     });
@@ -27,7 +27,7 @@ export function registerAutomations(app:FastifyInstance,store:Store) {
   for(const command of ['pause','resume']) app.post(`/api/v1/automations/:id/${command}`,async request=>{
     const automationId=z.object({id:z.string().uuid()}).parse(request.params).id;
     return store.tx(async c=>{
-      const result=(await c.query('UPDATE automations SET paused=$2,next_at=now()+interval_seconds*interval \'1 second\' WHERE id=$1 RETURNING *',[automationId,command==='pause'])).rows[0];
+      const result=(await c.query('UPDATE automations SET paused=$2,next_at=utc_now(interval_seconds) WHERE id=$1 RETURNING *',[automationId,command==='pause'])).rows[0];
       if(!result) throw new Missing('Automatización inexistente.');
       await store.audit(c,`automation.${command}`,result.project_id,{automationId});
       return {paused:result.paused};
@@ -36,13 +36,13 @@ export function registerAutomations(app:FastifyInstance,store:Store) {
 }
 export async function tickAutomations(store:Store) {
   await store.tx(async c=>{
-    await c.query('SELECT pg_advisory_xact_lock(884025)');
-    const automations=(await c.query('SELECT * FROM automations WHERE paused=false AND next_at<=now() ORDER BY next_at LIMIT 20 FOR UPDATE SKIP LOCKED')).rows;
+
+    const automations=(await c.query('SELECT * FROM automations WHERE paused=false AND next_at<=utc_now() ORDER BY next_at LIMIT 20')).rows;
     for(const a of automations) {
       const receipt=await c.query("INSERT INTO occurrences(automation_id,scheduled_at,status) VALUES($1,$2,'received') ON CONFLICT DO NOTHING RETURNING *",[a.id,a.next_at]);
-      await c.query("UPDATE automations SET next_at=now()+interval_seconds*interval '1 second' WHERE id=$1",[a.id]);
+      await c.query("UPDATE automations SET next_at=utc_now(interval_seconds) WHERE id=$1",[a.id]);
       if(!receipt.rowCount) continue;
-      const project=(await c.query('SELECT * FROM projects WHERE id=$1 FOR UPDATE',[a.project_id])).rows[0];
+      const project=(await c.query('SELECT * FROM projects WHERE id=$1',[a.project_id])).rows[0];
       const unfinished=(await c.query("SELECT id FROM tasks WHERE project_id=$1 AND status NOT IN ('completed','failed','blocked','cancelled') LIMIT 1",[a.project_id])).rowCount;
       const parsed=validatePlan(a.plan);
       let status='skipped';

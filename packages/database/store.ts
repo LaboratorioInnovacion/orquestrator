@@ -1,4 +1,6 @@
-import { Pool, type PoolClient } from 'pg';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Plan } from '../contracts/plan.ts';
@@ -6,42 +8,105 @@ export const id = () => randomUUID();
 export const hash = (content: string) => createHash('sha256').update(content).digest('hex');
 export class Conflict extends Error {}
 export class Missing extends Error {}
+const jsonColumns = new Set(['definition', 'criteria', 'depends_on', 'review', 'checkpoint', 'payload', 'action', 'plan']);
+const booleanColumns = new Set(['paused', 'usage_estimated']);
+const stringIntegerColumns = new Set(['token_limit', 'reserved', 'consumed', 'sequence', 'cursor']);
+
+type QueryResult = { rows: Record<string, any>[]; rowCount: number };
+export interface Transaction {
+  query(sql: string, values?: unknown[]): QueryResult;
+  exec(sql: string): void;
+}
+
 export class Store {
-  pool: Pool;
-  constructor(url: string) { this.pool = new Pool({ connectionString: url, max: 10 }); }
+  private readonly db: DatabaseSync;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON');
+    // Normalize timestamps to UTC ISO text so lexical comparisons retain chronology.
+    this.db.function('utc_now', { varargs: true }, (seconds = 0) =>
+      new Date(Date.now() + Number(seconds) * 1000).toISOString());
+  }
+
+  private enqueue<T>(fn: () => T | Promise<T>): Promise<T> {
+    const result = this.queue.then(fn);
+    this.queue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private execute(sql: string, values: unknown[] = []): QueryResult {
+    const statement = this.db.prepare(sql);
+    const parameters = Object.fromEntries(values.map((value, index) => [
+      '$' + (index + 1), typeof value === 'boolean' ? Number(value) : value as SQLInputValue
+    ]));
+    if (!statement.columns().length) {
+      return { rows: [], rowCount: Number(statement.run(parameters).changes) };
+    }
+    const rows = statement.all(parameters).map(row => {
+      const decoded: Record<string, any> = {};
+      for (const [key, value] of Object.entries(row)) {
+        if (value === null) decoded[key] = null;
+        else if (jsonColumns.has(key)) decoded[key] = JSON.parse(String(value));
+        else if (booleanColumns.has(key)) decoded[key] = Boolean(value);
+        else if (stringIntegerColumns.has(key)) decoded[key] = String(value);
+        else decoded[key] = value;
+      }
+      return decoded;
+    });
+    return { rows, rowCount: rows.length };
+  }
+
+  query(sql: string, values?: unknown[]) {
+    return this.enqueue(() => this.execute(sql, values));
+  }
+
+  close() {
+    return this.enqueue(() => this.db.close());
+  }
+
   async migrate() {
+    const sql = await readFile(new URL('./001-initial.sql', import.meta.url), 'utf8');
+    const checksum = hash(sql);
     await this.tx(async c => {
-      await c.query('SELECT pg_advisory_xact_lock(884021)');
-      await c.query('CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())');
-      const sql=await readFile(new URL('./001-initial.sql', import.meta.url), 'utf8');
-      const checksum=hash(sql);
-      const migration=(await c.query('SELECT checksum FROM schema_migrations WHERE version=1')).rows[0];
-      if(migration && migration.checksum!==checksum) throw new Error('Migración aplicada cambió; crear otra migración.');
-      if(!migration) {
-        await c.query(sql);
-        await c.query('INSERT INTO schema_migrations(version,checksum) VALUES(1,$1)',[checksum]);
+      c.exec("CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at text NOT NULL)");
+      const migration = c.query('SELECT checksum FROM schema_migrations WHERE version=1').rows[0];
+      if (migration && migration.checksum !== checksum) throw new Error('La migración aplicada cambió.');
+      if (!migration) {
+        c.exec(sql);
+        c.query('INSERT INTO schema_migrations(version,checksum,applied_at) VALUES(1,$1,utc_now())', [checksum]);
       }
     });
   }
-  async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
-    const c = await this.pool.connect();
-    try { await c.query('BEGIN'); const result = await fn(c); await c.query('COMMIT'); return result; }
-    catch (error) { await c.query('ROLLBACK'); throw error; }
-    finally { c.release(); }
+
+  tx<T>(fn: (c: Transaction) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      // Reserve the write lock before reading so competing processes cannot claim the same work.
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await fn({ query: this.execute.bind(this), exec: sql => this.db.exec(sql) });
+        this.db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    });
   }
-  async event(c: PoolClient, type: string, projectId: string | null, taskId: string | null, payload: unknown = {}) {
-    // Serialize event allocation until commit so SSE cursors cannot skip late commits.
-    await c.query('SELECT pg_advisory_xact_lock(884026)');
+  async event(c: Transaction, type: string, projectId: string | null, taskId: string | null, payload: unknown = {}) {
+
     await c.query('INSERT INTO events(id,project_id,task_id,type,payload) VALUES($1,$2,$3,$4,$5)',
       [id(), projectId, taskId, type, JSON.stringify(payload)]);
   }
-  async audit(c: PoolClient, operation: string, projectId: string, payload: unknown = {}) {
+  async audit(c: Transaction, operation: string, projectId: string, payload: unknown = {}) {
     await c.query('INSERT INTO audit(id,actor,operation,project_id,payload) VALUES($1,$2,$3,$4,$5)',
       [id(), 'owner', operation, projectId, JSON.stringify(payload)]);
   }
   async request(input: { source: string; externalId: string; name: string; objective: string; tokenLimit: number; planAutomatically?: boolean }) {
     return this.tx(async c => {
-      await c.query('SELECT pg_advisory_xact_lock(884022)');
+
       const bodyHash = hash(JSON.stringify(input));
       const previous = (await c.query('SELECT * FROM requests WHERE source=$1 AND external_id=$2', [input.source, input.externalId])).rows[0];
       if (previous) {
@@ -63,7 +128,7 @@ export class Store {
   }
   async savePlan(projectId: string, plan: Plan) {
     return this.tx(async c => {
-      const project = (await c.query('SELECT * FROM projects WHERE id=$1 FOR UPDATE',[projectId])).rows[0];
+      const project = (await c.query('SELECT * FROM projects WHERE id=$1',[projectId])).rows[0];
       if (!project) throw new Missing('Proyecto inexistente.');
       const last = Number((await c.query('SELECT COALESCE(MAX(revision),0) AS revision FROM plans WHERE project_id=$1',[projectId])).rows[0].revision);
       if (plan.revision !== last + 1) throw new Conflict(`Se esperaba revisión ${last+1}.`);
@@ -72,7 +137,7 @@ export class Store {
       return this.insertPlan(c,projectId,plan);
     });
   }
-  async insertPlan(c: PoolClient, projectId: string, plan: Plan) {
+  async insertPlan(c: Transaction, projectId: string, plan: Plan) {
     const planId = id();
     await c.query('INSERT INTO plans(id,project_id,revision,definition) VALUES($1,$2,$3,$4)',[planId,projectId,plan.revision,JSON.stringify(plan)]);
     for (const task of plan.tasks) {
@@ -86,7 +151,7 @@ export class Store {
   }
   async snapshot(projectId: string) {
     return this.tx(async c => {
-      await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+
       const project = (await c.query('SELECT * FROM projects WHERE id=$1',[projectId])).rows[0];
       if (!project) throw new Missing('Proyecto inexistente.');
       const tasks = (await c.query('SELECT * FROM tasks WHERE project_id=$1 ORDER BY created_at,id',[projectId])).rows;

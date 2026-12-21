@@ -1,6 +1,6 @@
 # Código abierto y despliegue autónomo
 
-La instalación de referencia usa el motor propio, PostgreSQL, Node.js y herramientas nativas de Ubuntu. Docker Engine y Compose pueden ejecutarse en Linux sin Docker Desktop. Las pruebas pueden ejecutarse localmente sin GitHub Actions. Los repositorios firmados de Ubuntu y los boletines necesitan conectividad o réplicas locales actualizadas. La cobertura gratuita depende de la versión y de los paquetes que mantiene la distribución.
+La instalación de referencia usa el motor propio, SQLite, Node.js y herramientas nativas de Ubuntu. Docker Engine y Compose pueden ejecutarse en Linux sin Docker Desktop. Las pruebas pueden ejecutarse localmente sin GitHub Actions. Los repositorios firmados de Ubuntu y los boletines necesitan conectividad o réplicas locales actualizadas. La cobertura gratuita depende de la versión y de los paquetes que mantiene la distribución.
 
 ## Control de dependencias
 
