@@ -12,7 +12,7 @@ OpenCode aporta el acceso a los modelos como proveedor externo opcional. El moto
 
 | Área | Estado en el MVP |
 | --- | --- |
-| Daemon y sesiones | HTTP autenticado en loopback. SQLite guarda chats, ejecuciones, eventos, proyectos, borradores y decisiones de revisión. |
+| Daemon y sesiones | HTTP autenticado en loopback. SQLite guarda chats, ejecuciones, eventos, proyectos, borradores y decisiones de revisión. Web, escritorio y TUI detectan los cambios en la conversación abierta y retoman el flujo de eventos de la ejecución. |
 | Eventos | SSE con cursor de reanudación. El daemon escribe eventos y estado de ejecución en la misma transacción. La reconstrucción completa del estado desde el log es un objetivo de diseño posterior. |
 | Orquestación | Planes manuales o propuestos por el modelo, validación de dependencias, ejecución en paralelo, cancelación y reintento explícito. Las tareas dependientes esperan la aprobación de las entregas. |
 | Interfaces | Panel web, TUI de chat con Ratatui y escritorio Tauri v2. El escritorio comparte las vistas de chat y proyectos. |

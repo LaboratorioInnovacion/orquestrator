@@ -16,6 +16,14 @@ pub struct Session {
 }
 
 #[derive(Serialize)]
+pub struct ChatActivity {
+    #[serde(flatten)]
+    session: Session,
+    last_run: Option<String>,
+    last_state: Option<String>,
+}
+
+#[derive(Serialize)]
 pub struct Run {
     pub id: String,
     pub session: String,
@@ -52,6 +60,7 @@ impl Db {
                 error TEXT, model TEXT NOT NULL
             ) STRICT;
             CREATE UNIQUE INDEX IF NOT EXISTS run_in_progress ON runs(session) WHERE state='running';
+            CREATE INDEX IF NOT EXISTS chat_runs_by_session ON runs(session);
             CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), kind TEXT NOT NULL, text TEXT NOT NULL
             ) STRICT;
@@ -68,13 +77,18 @@ impl Db {
         Ok(Self(Mutex::new(connection)))
     }
 
-    pub fn list(&self) -> Result<Vec<Session>> {
+    pub fn list(&self) -> Result<Vec<ChatActivity>> {
         let conn = self.0.lock().unwrap();
-        conn.prepare("SELECT id,title FROM sessions WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=sessions.id) AND NOT EXISTS (SELECT 1 FROM plan_drafts WHERE session=sessions.id) ORDER BY rowid DESC LIMIT 250")?
+        conn.prepare("SELECT s.id,s.title,r.id,r.state FROM sessions s
+            LEFT JOIN runs r ON r.rowid=(SELECT rowid FROM runs WHERE session=s.id ORDER BY rowid DESC LIMIT 1)
+            WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=s.id)
+              AND NOT EXISTS (SELECT 1 FROM plan_drafts WHERE session=s.id)
+            ORDER BY s.rowid DESC LIMIT 250")?
             .query_map([], |row| {
-                Ok(Session {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
+                Ok(ChatActivity {
+                    session: Session { id: row.get(0)?, title: row.get(1)? },
+                    last_run: row.get(2)?,
+                    last_state: row.get(3)?,
                 })
             })?
             .collect()

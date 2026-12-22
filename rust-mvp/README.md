@@ -7,6 +7,7 @@ Este prototipo incluye un daemon local, un panel web incluido en el ejecutable y
 Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exitosa del workflow **MVP Rust** en la rama `rust-prototype`. Extraé el ZIP completo.
 
 - Doble clic en **Probar-demo.cmd** para usar el panel con un modelo simulado.
+- Doble clic en **orquestrator-desktop.exe** para usar Codex desde el escritorio. Abrí **Conexión con Codex → Vincular Codex**, copiá el código y pulsá **Abrir OpenAI**. Completá la autorización en el navegador y volvé a la app para elegir el modelo y pulsar **Usar modelo**.
 - Doble clic en **orquestrator-rust.exe** para usar Codex. Dejá `opencode.exe` en la misma carpeta. En el navegador, ingresá el **Token del panel** que se imprime en la ventana. En **Conexión con Codex**, pulsá **Vincular Codex**, ingresá el código en la página oficial de OpenAI y elegí el modelo al volver.
 
 El ZIP incluye OpenCode 1.19.6. Los datos se guardan en `%LOCALAPPDATA%\orquestrator-rust` y la demo usa una subcarpeta. El daemon escucha solo en loopback en el puerto 3300. Podés elegir otro puerto con `--port`. Mantené la ventana abierta mientras usás el chat. Para un cierre ordenado, presioná Ctrl+C.
@@ -63,6 +64,8 @@ En Linux los datos se guardan bajo `XDG_DATA_HOME` o `~/.local/share/orquestrato
 El mismo ZIP incorpora `orquestrator-tui` y `orquestrator-desktop`. El escritorio usa Tauri y el terminal usa Ratatui. Ambos reutilizan la API local, el token y el historial del daemon. Conservá juntos los ejecutables del ZIP. En Windows, los accesos **Probar-TUI.cmd** y **Probar-Desktop.cmd** abren la demo sin cuenta. La interfaz normal usa el puerto 3300; las otras interfaces en demo, el 3301. Las interfaces se adjuntan al daemon que ya levantaste en el mismo puerto y modo. Si una interfaz inicia su propio daemon, lo cierra al salir; para mantener varias interfaces abiertas de forma independiente, iniciá el daemon desde su ejecutable.
 
 El escritorio presenta la lista de sesiones, la conversación y el compositor, con una paleta de comandos que se abre con **Ctrl+P**. La TUI abre con un compositor centrado y muestra un panel de contexto en terminales anchas. Ambas comparten acciones de sesión y modelo. En la TUI tenés **Ctrl+N** para sesión nueva, **Ctrl+O** para sesiones, **Ctrl+T** para modelos y **Esc** para cancelar la ejecución activa. Desde la paleta podés vincular Codex y abrir la página de autorización en el navegador.
+
+Con la misma conversación abierta en dos interfaces conectadas al mismo daemon, los mensajes nuevos aparecen en ambas y se puede seguir la respuesta en curso. La web y el escritorio recuerdan la última conversación abierta en cada cliente. Si se corta la consulta mientras esperás la autorización de Codex, la interfaz vuelve a intentarla. Si la autorización falla o vence, podés solicitar otro código.
 
 Se tomó como referencia la [pantalla inicial, el tema de la TUI y la distribución de escritorio de OpenCode 1.19.6](https://github.com/anomalyco/opencode/tree/v1.19.6/packages). La identidad visual dice Orquestrator. Las vistas de proyectos y planes están disponibles en el escritorio y en el panel web.
 

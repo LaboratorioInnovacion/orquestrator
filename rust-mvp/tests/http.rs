@@ -113,6 +113,9 @@ async fn preserves_history_and_replays_events_after_restart() {
         .await;
     let path = format!("/api/sessions/{}/runs", session["id"].as_str().unwrap());
     let complete = daemon.send(&path, "Una respuesta").await;
+    let active_list: Value = daemon.get("/api/sessions").await.json().await.unwrap();
+    assert_eq!(active_list[0]["last_run"], complete);
+    assert_eq!(active_list[0]["last_state"], "running");
     let stream = daemon
         .get(&format!("/api/runs/{complete}/events"))
         .await
@@ -120,6 +123,8 @@ async fn preserves_history_and_replays_events_after_restart() {
         .await
         .unwrap();
     assert!(stream.contains("\"kind\":\"delta\"") && stream.contains("\"kind\":\"completed\""));
+    let updated_list: Value = daemon.get("/api/sessions").await.json().await.unwrap();
+    assert_eq!(updated_list[0]["last_state"], "completed");
     let first_id = stream
         .lines()
         .find_map(|line| line.strip_prefix("id:"))
@@ -158,6 +163,9 @@ async fn preserves_history_and_replays_events_after_restart() {
     );
     assert_eq!(history[1]["state"], "cancelled");
     assert_eq!(history[2]["state"], "interrupted");
+    let reopened_list: Value = reopened.get("/api/sessions").await.json().await.unwrap();
+    assert_eq!(reopened_list[0]["last_run"], history[2]["id"]);
+    assert_eq!(reopened_list[0]["last_state"], "interrupted");
 }
 
 async fn wait_project(daemon: &Daemon, path: &str, ready: impl Fn(&Value) -> bool) -> Value {

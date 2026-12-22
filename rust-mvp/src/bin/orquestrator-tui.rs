@@ -35,6 +35,8 @@ struct Args {
 struct Session {
     id: String,
     title: String,
+    last_run: Option<String>,
+    last_state: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -140,8 +142,13 @@ impl Chat {
             .get(&format!("/sessions/{}/runs", session.id))
             .await?;
         self.reset();
-        self.history = history;
         self.current = Some(session);
+        self.set_history(history);
+        Ok(())
+    }
+
+    fn set_history(&mut self, history: Vec<Run>) {
+        self.history = history;
         if let Some(run) = self
             .history
             .last_mut()
@@ -150,6 +157,27 @@ impl Chat {
             run.answer.clear();
             let id = run.id.clone();
             self.watch(id);
+        }
+    }
+
+    async fn refresh_history(&mut self) -> io::Result<()> {
+        let Some(current) = &self.current else {
+            return Ok(());
+        };
+        let sessions: Vec<Session> = self.client.get("/sessions").await?;
+        let Some(session) = sessions.iter().find(|session| session.id == current.id) else {
+            return Ok(());
+        };
+        let last = self.history.last();
+        if session.last_state.as_deref() == Some("running")
+            || last.map(|run| &run.id) != session.last_run.as_ref()
+            || last.map(|run| &run.state) != session.last_state.as_ref()
+        {
+            let history = self
+                .client
+                .get(&format!("/sessions/{}/runs", current.id))
+                .await?;
+            self.set_history(history);
         }
         Ok(())
     }
@@ -444,7 +472,10 @@ impl Chat {
                     }
                 }
             }
-            Update::Error(id, error) if self.active.as_deref() == Some(&id) => self.notice = error,
+            Update::Error(id, error) if self.active.as_deref() == Some(&id) => {
+                self.active = None;
+                self.notice = error;
+            }
             _ => {}
         }
     }
@@ -811,14 +842,18 @@ async fn terminal(client: LocalClient) -> io::Result<()> {
                     _=>{},
                 },
                 update=rx.recv()=>{if let Some(update)=update{app.received(update);}},
-                _=tick.tick(), if app.menu==Some(Menu::Device)=>{
-                    match app.client.get::<Device>("/codex/device").await {
-                        Ok(device) if device.state=="authorized"=>{
-                            app.notice="Cuenta autorizada. Elegí el modelo.".into();
-                            if let Err(error)=app.action(Command::Models).await {app.notice=error.to_string();}
-                        },
-                        Ok(device)=>app.device=Some(device),
-                        Err(error)=>app.notice=error.to_string(),
+                _=tick.tick(), if app.menu==Some(Menu::Device) || (app.current.is_some() && app.active.is_none())=>{
+                    if app.menu == Some(Menu::Device) {
+                        match app.client.get::<Device>("/codex/device").await {
+                            Ok(device) if device.state=="authorized"=>{
+                                app.notice="Cuenta autorizada. Elegí el modelo.".into();
+                                if let Err(error)=app.action(Command::Models).await {app.notice=error.to_string();}
+                            },
+                            Ok(device)=>app.device=Some(device),
+                            Err(error)=>app.notice=error.to_string(),
+                        }
+                    } else if let Err(error)=app.refresh_history().await {
+                        app.notice=error.to_string();
                     }
                 }
             }

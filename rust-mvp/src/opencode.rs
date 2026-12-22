@@ -169,7 +169,10 @@ impl OpenCode {
                 Some(json!({"method":method})),
                 900,
             )
-            .await?;
+            .await
+            .map_err(
+                |_| "La autorización falló o venció. Generá un código nuevo e intentalo otra vez.",
+            )?;
         if complete != true {
             return Err("La autorización no se completó.");
         }

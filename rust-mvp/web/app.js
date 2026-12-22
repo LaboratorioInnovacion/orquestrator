@@ -10,6 +10,19 @@ let streaming;
 let deviceTimer;
 let currentRun;
 let sending = false;
+let loading = false;
+let activity;
+let sessionTimer;
+let settingsVersion = 0;
+
+const sessionKey = 'orquestrator.last-chat';
+
+function savedSession(id) {
+  try {
+    if (id) localStorage.setItem(sessionKey, id);
+    return localStorage.getItem(sessionKey);
+  } catch { return null; }
+}
 
 export async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const response = await fetch('/api' + path, {
@@ -37,14 +50,16 @@ $('show-projects').onclick = () => {
   void projects.show().catch(error => note(error.message));
 };
 function syncButtons() {
-  $('send').disabled = sending || !!currentRun || !activeSettings?.selected;
+  const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
+  $('send').disabled = loading || sending || !!currentRun || linking || !activeSettings?.selected;
   $('cancel').hidden = !currentRun;
 }
 
 async function settings() {
   const owner = token;
+  const version = ++settingsVersion;
   const view = await api('/settings');
-  if (token !== owner || !owner) return;
+  if (token !== owner || !owner || version !== settingsVersion) return;
   activeSettings = view;
   $('provider-label').textContent = view.demo ? 'Demo local' : view.selected ? 'Codex · ' + view.selected : 'Codex';
   $('codex').hidden = view.demo;
@@ -62,6 +77,7 @@ async function settings() {
 
 function showDevice(link, diagnostic) {
   clearTimeout(deviceTimer);
+  activeSettings.link = link;
   $('challenge').hidden = link.state !== 'waiting';
   $('code').textContent = link.state === 'waiting' ? link.code : '';
   const busy = ['starting','waiting'].includes(link.state);
@@ -69,23 +85,61 @@ function showDevice(link, diagnostic) {
   $('device-status').textContent = link.state === 'waiting' ? 'Esperando autorización de OpenAI.'
     : link.state === 'starting' ? 'Solicitando código…'
     : link.state === 'failed' ? link.message
-    : diagnostic ?? (activeSettings?.connected ? 'Cuenta disponible en OpenCode.' : 'Vinculá una cuenta para cargar los modelos.');
-  if (busy) deviceTimer = setTimeout(async () => {
-    const owner = token;
-    try {
-      const next = await api('/codex/device');
-      if (owner !== token || !owner) return;
-      if (next.state === 'authorized') await settings();
-      else showDevice(next);
-    } catch (error) { if (owner === token) note(error.message); }
-  }, 1600);
+    : diagnostic ?? (activeSettings.connected
+      ? (activeSettings.models.length ? 'Cuenta disponible. Elegí un modelo para conversar.' : 'La cuenta está vinculada. OpenCode no encontró modelos compatibles.')
+      : 'Vinculá una cuenta para cargar los modelos.');
+  syncButtons();
+  if (busy) {
+    const version = settingsVersion;
+    deviceTimer = setTimeout(() => void pollDevice(version), 1600);
+  }
 }
 
-async function list() {
+async function pollDevice(version) {
+  if (version !== settingsVersion || !token) return;
+  try {
+    const next = await api('/codex/device');
+    if (version !== settingsVersion || !token) return;
+    if (next.state === 'authorized') {
+      version++;
+      await settings();
+    } else showDevice(next);
+  } catch {
+    if (version !== settingsVersion || !token) return;
+    $('device-status').textContent = 'Conexión interrumpida. Reintentando la consulta…';
+    deviceTimer = setTimeout(() => void pollDevice(version), 2500);
+  }
+}
+
+$('copy-code').onclick = async () => {
+  const code = $('code').textContent;
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code);
+    if ($('code').textContent === code) note('Código copiado.');
+  } catch { note('Podés seleccionar y copiar el código que aparece en pantalla.'); }
+};
+
+function scheduleSessions(owner) {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(async () => {
+    try {
+      if (!document.hidden && owner === token) await list({refresh: true});
+    } catch {
+      // A background refresh can retry without replacing the current conversation.
+    } finally {
+      if (owner === token) scheduleSessions(owner);
+    }
+  }, 3000);
+}
+
+async function list({refresh = false, restore = false} = {}) {
   const owner = token;
+  const view = generation;
   const items = await api('/sessions');
-  if (owner !== token || !owner) return;
-  $('sessions').replaceChildren(...items.map(item => {
+  if (owner !== token || !owner || view !== generation) return;
+  const key = JSON.stringify(items.map(({id, title}) => [id, title]));
+  if ($('sessions').dataset.list !== key) $('sessions').replaceChildren(...items.map(item => {
     const li = document.createElement('li');
     const button = document.createElement('button');
     button.textContent = item.title;
@@ -95,7 +149,11 @@ async function list() {
     li.append(button);
     return li;
   }));
-  if (!session && items.length) await open(items[0]);
+  $('sessions').dataset.list = key;
+  if (refresh) {
+    const item = items.find(item => item.id === session);
+    if (item && !loading && !sending && !currentRun && activity !== activityKey(item.last_run, item.last_state)) await loadThread(view);
+  } else if (!session && items.length) await open((restore && items.find(item => item.id === savedSession())) || items[0]);
   else if (!session && desktop) {
     document.body.classList.add('desktop-home');
     $('session-title').textContent = 'orquestrator';
@@ -103,6 +161,8 @@ async function list() {
     syncButtons();
   }
 }
+
+const activityKey = (run, state) => run ? `${run}:${state}` : '';
 
 function message(role, text) {
   const frame = document.createElement('article');
@@ -131,27 +191,40 @@ async function open(item) {
   streaming?.abort();
   const view = ++generation;
   session = item.id;
+  savedSession(session);
   document.body.classList.remove('desktop-home');
   currentRun = undefined;
   sending = false;
   $('prompt').value = '';
+  $('messages').replaceChildren();
   $('session-title').textContent = item.title;
   for (const button of $('sessions').querySelectorAll('button')) {
     if (button.dataset.session === session) button.setAttribute('aria-current','true');
     else button.removeAttribute('aria-current');
   }
-  const turns = await api('/sessions/' + session + '/runs');
-  if (view !== generation) return;
-  $('thread').hidden = false;
-  $('messages').replaceChildren();
-  const last = turns.at(-1);
-  for (const turn of turns) {
-    if (turn === last && turn.state === 'running') {
-      const content = draw({...turn,answer:''});
-      watch(turn.id, content, view);
-    } else draw(turn);
-  }
+  activity = undefined;
+  await loadThread(view);
+}
+
+async function loadThread(view) {
+  loading = true;
   syncButtons();
+  try {
+    const turns = await api('/sessions/' + session + '/runs');
+    if (view !== generation) return;
+    $('thread').hidden = false;
+    $('messages').replaceChildren();
+    const last = turns.at(-1);
+    activity = activityKey(last?.id, last?.state);
+    for (const turn of turns) {
+      if (turn === last && turn.state === 'running') {
+        const content = draw(turn);
+        watch(turn.id, content, view);
+      } else draw(turn);
+    }
+  } finally {
+    if (view === generation) { loading = false; syncButtons(); }
+  }
 }
 
 function watch(id, content, view) {
@@ -163,6 +236,7 @@ function watch(id, content, view) {
   const owner = token;
   let cursor = 0;
   let output = '';
+  const initial = content.textContent === 'Preparando una respuesta…' ? '' : content.textContent;
   const monitor = async () => {
     let attempts = 0;
     while (!controller.signal.aborted && view === generation) {
@@ -188,8 +262,9 @@ function watch(id, content, view) {
               if (event.kind === 'running') continue;
               if (event.kind === 'delta') {
                 output += event.text;
-                content.textContent = output;
+                if (output.length >= initial.length) content.textContent = output;
               } else {
+                activity = activityKey(id, event.kind);
                 if (event.kind === 'completed') content.textContent = event.text;
                 else {
                   if (!output) content.textContent = '';
@@ -203,13 +278,19 @@ function watch(id, content, view) {
           }
         } finally { await reader.cancel().catch(() => {}); }
       } catch (error) {
-        if (!controller.signal.aborted && ++attempts >= 3) throw error;
+        if (controller.signal.aborted) return;
+        if (attempts >= 4) throw error;
       }
       if (++attempts >= 5) throw new Error('Se perdió el flujo de la respuesta. Volvé a abrir la conversación para consultar su estado.');
       await new Promise(resolve => setTimeout(resolve, 650));
     }
   };
-  void monitor().catch(error => { if (view === generation && !controller.signal.aborted) note(error.message); })
+  void monitor().catch(error => {
+    if (view === generation && !controller.signal.aborted) {
+      activity = undefined;
+      note(error.message);
+    }
+  })
     .finally(() => {
       if (view === generation && currentRun === id) {
         currentRun = undefined;
@@ -223,7 +304,8 @@ $('login-form').onsubmit = async event => {
   token = $('token').value.trim();
   try {
     await settings();
-    await list();
+    await list({restore: true});
+    scheduleSessions(token);
     $('login').hidden = true;
     $('show-chat').click();
     $('workspace-nav').hidden = false;
@@ -242,6 +324,9 @@ $('logout').onclick = () => {
   $('workspace-nav').hidden = true;
   session = '';
   generation++;
+  settingsVersion++;
+  loading = false;
+  clearTimeout(sessionTimer);
   clearTimeout(deviceTimer);
   streaming?.abort();
   $('workspace').hidden = true;
@@ -267,9 +352,15 @@ $('create').onsubmit = async event => {
 
 $('refresh').onclick = () => void settings().catch(error => note(error.message));
 $('link').onclick = async () => {
+  const owner = token;
+  const version = ++settingsVersion;
   $('link').disabled = true;
-  try { showDevice(await api('/codex/device', {})); }
-  catch (error) { note(error.message); $('link').disabled = false; }
+  try {
+    const link = await api('/codex/device', {});
+    if (owner === token && version === settingsVersion) showDevice(link);
+  } catch (error) {
+    if (owner === token && version === settingsVersion) { note(error.message); $('link').disabled = false; }
+  }
 };
 $('model-form').onsubmit = async event => {
   event.preventDefault();
@@ -281,7 +372,7 @@ $('model-form').onsubmit = async event => {
 };
 $('compose').onsubmit = async event => {
   event.preventDefault();
-  if ((!session && !desktop) || !activeSettings?.selected || sending || currentRun) return;
+  if ((!session && !desktop) || $('send').disabled) return;
   const prompt = $('prompt').value.trim();
   if (!prompt) return;
   const view = generation;
@@ -292,6 +383,7 @@ $('compose').onsubmit = async event => {
       const created = await api('/sessions', {title:[...prompt].slice(0,48).join('')});
       if (view !== generation) return;
       session = created.id;
+      savedSession(session);
       document.body.classList.remove('desktop-home');
       $('session-title').textContent = created.title;
       await list();

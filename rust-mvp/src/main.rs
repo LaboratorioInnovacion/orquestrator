@@ -176,10 +176,9 @@ async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response
 
 async fn settings(State(app): State<Arc<App>>) -> Api<Json<Value>> {
     let selected = app.db.model()?;
-    let link = app.control.lock().unwrap().link.clone();
     match &app.provider {
         Provider::Demo => Ok(Json(
-            json!({"demo":true,"selected":"demo","models":[],"link":link}),
+            json!({"demo":true,"selected":"demo","models":[],"link":Link::Idle}),
         )),
         Provider::Codex(client) => {
             let result = client.models().await;
@@ -187,8 +186,12 @@ async fn settings(State(app): State<Arc<App>>) -> Api<Json<Value>> {
                 Ok((connected, models)) => (connected, models, None),
                 Err(message) => (false, vec![], Some(message)),
             };
+            let link = app.control.lock().unwrap().link.clone();
+            let usable = selected
+                .as_deref()
+                .filter(|id| models.iter().any(|m| m.id == *id));
             Ok(Json(
-                json!({"demo":false,"selected":selected,"connected":connected,"models":models,"link":link,"diagnostic":diagnostic}),
+                json!({"demo":false,"selected":usable,"connected":connected,"models":models,"link":link,"diagnostic":diagnostic}),
             ))
         }
     }
@@ -252,7 +255,7 @@ async fn select_model(
     Ok(Json(json!({"selected":body.model})))
 }
 
-async fn sessions(State(app): State<Arc<App>>) -> Api<Json<Vec<db::Session>>> {
+async fn sessions(State(app): State<Arc<App>>) -> Api<Json<Vec<db::ChatActivity>>> {
     Ok(Json(app.db.list()?))
 }
 
@@ -304,10 +307,10 @@ async fn start_run(
         .ok_or_else(|| bad("Primero vinculá Codex y elegí un modelo."))?;
     let id = Uuid::new_v4().to_string();
     let cancellation = app.shutdown.child_token();
-    let past = app.db.history(&session)?;
-    {
+    let past = {
         let mut control = app.control.lock().unwrap();
         control.check_run_capacity()?;
+        let past = app.db.history(&session)?;
         if let Err(error) = app.db.start(&id, &session, prompt, &model) {
             if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(conflict(
@@ -317,7 +320,8 @@ async fn start_run(
             return Err(error.into());
         }
         control.active.insert(id.clone(), cancellation.clone());
-    }
+        past
+    };
     tokio::spawn(run(
         app,
         id.clone(),
