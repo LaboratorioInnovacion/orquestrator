@@ -4,7 +4,7 @@
 
 Diseño vigente: [SDD 3.0](SDD.md). El SDD anterior se conserva como referencia histórica. Desarrollo en `main` por decisión del propietario.
 
-> Esta rama contiene el [MVP de Rust](rust-mvp/README.md). El resto de esta guía describe el orquestador TypeScript.
+> Esta rama contiene el [MVP de Rust](rust-mvp/README.md) y su [diseño y hoja de ruta](docs/SDD-RUST.md). El resto de esta guía describe el orquestador TypeScript.
 
 ## Qué funciona
 

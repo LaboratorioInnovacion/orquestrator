@@ -18,3 +18,5 @@ deploy/vps/ssh_config
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+/rust-mvp/desktop/gen/
