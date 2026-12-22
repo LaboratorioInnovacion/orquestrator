@@ -581,6 +581,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
         .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
         .route("/memory.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/memory.js")) }))
+        .route("/summary.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/summary.js")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))
         .route("/health", get(|| async { Json(json!({"status":"alive"})) }))
         .nest("/api", api)

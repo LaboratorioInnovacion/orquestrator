@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const names = {decision:'Decisión',fact:'Hecho',bug:'Incidencia',preference:'Preferencia',handoff:'Traspaso'};
 
-export function setupMemory(api) {
+export function setupMemory(api, openSource) {
   const panel = $('project-memory');
   const form = $('memory-form');
   const searchForm = $('memory-search');
@@ -56,10 +56,17 @@ export function setupMemory(api) {
     $('memory-title').value = item?.title ?? '';
     $('memory-content').value = item?.content ?? '';
     $('memory-tags').value = item?.tags.join(', ') ?? '';
-    $('memory-delete').hidden = !observation;
+    const source = item?.source;
+    $('memory-source').hidden = !source;
+    $('memory-source').onclick = source ? () => openSource(source) : null;
+    for (const field of ['memory-kind','memory-title','memory-content','memory-tags']) {
+      $(field).disabled = !!source;
+    }
+    $('memory-preview').hidden = save.hidden = !!source;
+    $('memory-delete').hidden = !observation || !!source;
     form.hidden = false;
     clearPreview();
-    $('memory-title').focus();
+    $(source ? 'memory-source' : 'memory-title').focus();
   }
 
   async function refresh() {

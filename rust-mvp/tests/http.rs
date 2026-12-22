@@ -429,6 +429,155 @@ async fn draft_can_be_reopened_edited_and_published_without_dispatching_tasks() 
 }
 
 #[tokio::test]
+async fn session_summary_preserves_origin_and_stays_in_its_selected_project() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let plan = json!({"title":"Laboratorio","objective":"Documentar Caléndula","tasks":[
+        {"key":"informe","role":"researcher","instruction":"Documentá Caléndula."}
+    ]});
+    let first = daemon.post("/api/projects", plan.clone()).await;
+    let second = daemon.post("/api/projects", plan).await;
+    let session = daemon
+        .post("/api/sessions", json!({"title":"Reunión de inventario"}))
+        .await;
+    let chat = format!("/api/sessions/{}", session["id"].as_str().unwrap());
+    let path = format!("{chat}/summary");
+    let first_memory = format!("/api/projects/{}/memory", first["id"].as_str().unwrap());
+    let second_memory = format!("/api/projects/{}/memory", second["id"].as_str().unwrap());
+    let msg = daemon
+        .send(
+            &format!("{chat}/runs"),
+            "TranscripcionPrivada sin guardar en memoria",
+        )
+        .await;
+    daemon
+        .get(&format!("/api/runs/{msg}/events"))
+        .await
+        .text()
+        .await
+        .unwrap();
+    let auth = daemon
+        .client
+        .get(format!("{}{path}", daemon.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(auth.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        daemon.get(&path).await.json::<Value>().await.unwrap(),
+        Value::Null
+    );
+
+    let input = json!({"project":first["id"],"title":"Inventario Caléndula","content":"Catalogar bibliografía. token=valor-privado-local"});
+    let preview = daemon.post(&format!("{path}/preview"), input.clone()).await;
+    assert_eq!(preview["redactions"], 1);
+    assert_eq!(
+        daemon.get(&path).await.json::<Value>().await.unwrap(),
+        Value::Null
+    );
+    let (saved, repeated) =
+        tokio::join!(daemon.post(&path, input.clone()), daemon.post(&path, input));
+    assert_eq!(saved, repeated);
+    assert!(saved["content"].as_str().unwrap().contains("[REDACTADO]"));
+    let hits: Value = daemon
+        .get(&format!("{first_memory}?q=calendula"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    let id = hits[0]["id"].as_str().unwrap();
+    let detail: Value = daemon
+        .get(&format!("{first_memory}/{id}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["source"], session);
+    assert_eq!(detail["kind"], "handoff");
+    assert_eq!(
+        daemon
+            .get(&format!("{first_memory}?q=TranscripcionPrivada"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        daemon
+            .get(&format!("{second_memory}?q=calendula"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+
+    let amended = json!({"project":second["id"],"title":"Acta Jazmín","content":"Ordenar el material nuevo."});
+    daemon.post(&path, amended.clone()).await;
+    drop(daemon);
+    let reopened = Daemon::start(directory.path());
+    assert_eq!(
+        reopened.get(&path).await.json::<Value>().await.unwrap(),
+        amended
+    );
+    assert_eq!(
+        reopened
+            .get(&first_memory)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        reopened
+            .get(&format!("{second_memory}?q=calendula"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let moved: Value = reopened
+        .get(&format!("{second_memory}?q=jazmin"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(moved[0]["id"], id);
+    let deleted = reopened
+        .client
+        .delete(format!("{}{path}", reopened.base))
+        .bearer_auth(&reopened.token)
+        .send()
+        .await
+        .unwrap();
+    assert!(deleted.status().is_success());
+    assert_eq!(
+        reopened.get(&path).await.json::<Value>().await.unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        reopened
+            .get(&second_memory)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let history: Value = reopened
+        .get(&format!("{chat}/runs"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(history[0]["id"], msg);
+}
+
+#[tokio::test]
 async fn memory_is_redacted_indexed_and_scoped_and_profiles_remain_versioned() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(directory.path());

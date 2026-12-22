@@ -7,6 +7,10 @@ CREATE TABLE IF NOT EXISTS memory_observations (
     tags TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 ) STRICT;
+CREATE TABLE IF NOT EXISTS session_summaries (
+    session TEXT PRIMARY KEY REFERENCES sessions(id),
+    observation TEXT NOT NULL UNIQUE REFERENCES memory_observations(id) ON DELETE CASCADE
+) STRICT;
 CREATE INDEX IF NOT EXISTS memory_by_project ON memory_observations(project,updated_at DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
     title, content, tags, content='memory_observations', content_rowid='rowid',

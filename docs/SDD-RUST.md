@@ -32,7 +32,7 @@ Los procesos iniciados por el daemon pasan por un adaptador de plataforma. El MV
 
 ### Memoria de proyecto
 
-- Las observaciones admiten decisiones, hechos, incidencias, preferencias y traspasos. Cada observación registra el proyecto y la fecha de actualización. Los resúmenes de sesión y la procedencia por sesión siguen en la hoja de ruta.
+- Las observaciones admiten decisiones, hechos, incidencias, preferencias y traspasos. Cada observación registra el proyecto y la fecha de actualización. Cada chat admite un resumen manual editable. Al elegir un proyecto y guardar, el daemon registra el resumen como un traspaso con enlace a la conversación de origen. La edición, el traslado de proyecto y la eliminación actualizan la memoria y su índice FTS5.
 - Guardar en memoria solo observaciones y resúmenes derivados. El historial de chat existente conserva su propósito operativo. Aplicar la redacción antes de insertar tanto el texto como las etiquetas indexadas. Los campos que activen la detección pueden revisarse antes de guardar.
 - Buscar con SQLite FTS5 en dos pasos. La primera consulta devuelve identificadores y extractos cortos del proyecto autorizado. La segunda recupera el detalle y vuelve a validar el proyecto. Las observaciones se pueden consultar y eliminar desde la interfaz.
 - Verificar aislamiento con dos proyectos, sincronización de FTS5 después de editar o borrar, reapertura y ausencia en el índice de valores redactados.

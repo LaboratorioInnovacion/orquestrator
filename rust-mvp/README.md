@@ -34,6 +34,8 @@ También podés definir hasta 20 tareas propias con sus dependencias. El daemon 
 
 En un proyecto, abrí **Memoria del proyecto → Nueva observación**. Cargá un hecho, decisión, incidencia, preferencia o traspaso. **Previsualizar** muestra el resultado de la redacción de credenciales de formatos comunes antes de guardar. Podés buscar por título, contenido o etiqueta y abrir un resultado para editarlo o eliminarlo. La búsqueda devuelve extractos del proyecto seleccionado.
 
+En web y Desktop, abrí **Resumen de la conversación** desde un chat, elegí el proyecto y escribí las decisiones o próximos pasos que quieras guardar. Revisá la vista previa redactada antes de guardarlo. En **Memoria del proyecto** podés encontrarlo como traspaso y usar **Abrir conversación de origen** para volver al chat. Desde el chat podés editarlo, cambiarlo de proyecto o eliminarlo. Cada conversación tiene un resumen y su historial permanece en el chat.
+
 Las tareas pueden recuperar observaciones relevantes del mismo proyecto. En el detalle del intento figura el nombre y la versión del perfil, junto con la cantidad de observaciones consultadas. El historial del intento conserva el contexto que se usó. Cuando elegís Codex, las observaciones recuperadas forman parte del contexto enviado al modelo.
 
 El perfil incluido es `lector-proyecto` 1.0.0 y admite hasta cuatro observaciones por ejecución. Para probar un perfil propio, copiá [el TOML de referencia](profiles/lector-proyecto.toml), cambiá la versión y arrancá el daemon con `--profile RUTA`. También podés configurar `ORQUESTOR_PROFILE`. `memory.read = false` desactiva la recuperación automática para las ejecuciones nuevas. Cada intento conserva su propia política registrada.

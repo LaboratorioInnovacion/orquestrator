@@ -1,6 +1,6 @@
 use crate::{
     Api, ApiError, App, bad,
-    db::memory::{Hit, Observation},
+    db::memory::{Hit, Observation, Summary},
     missing,
 };
 use axum::{
@@ -141,6 +141,13 @@ pub(crate) fn terms(text: &str) -> Option<String> {
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route(
+            "/sessions/{id}/summary",
+            get(session_summary)
+                .post(save_summary)
+                .delete(remove_summary),
+        )
+        .route("/sessions/{id}/summary/preview", post(preview_summary))
         .route("/projects/{id}/memory", get(search).post(create))
         .route("/projects/{id}/memory/preview", post(preview))
         .route(
@@ -154,6 +161,73 @@ fn require_project(app: &App, id: &str) -> Api<()> {
         return Err(missing());
     }
     Ok(())
+}
+
+fn require_chat(app: &App, id: &str) -> Api<()> {
+    if !app.db.exists(id)? {
+        return Err(missing());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SummaryInput {
+    project: String,
+    title: String,
+    content: String,
+}
+
+impl SummaryInput {
+    fn sanitize(self, app: &App, session: &str) -> Api<(String, Sanitized)> {
+        require_chat(app, session)?;
+        require_project(app, &self.project)?;
+        let item = Input {
+            kind: Kind::Handoff,
+            title: self.title,
+            content: self.content,
+            tags: vec![],
+        };
+        Ok((self.project, item.sanitize()?))
+    }
+}
+
+async fn session_summary(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> Api<Json<Option<Summary>>> {
+    require_chat(&app, &id)?;
+    Ok(Json(app.db.summary(&id)?))
+}
+
+async fn preview_summary(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(input): Json<SummaryInput>,
+) -> Api<Json<Sanitized>> {
+    Ok(Json(input.sanitize(&app, &id)?.1))
+}
+
+async fn save_summary(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(input): Json<SummaryInput>,
+) -> Api<Json<Summary>> {
+    let (project, item) = input.sanitize(&app, &id)?;
+    Ok(Json(app.db.save_summary(
+        &id,
+        Summary {
+            project,
+            title: item.title,
+            content: item.content,
+        },
+    )?))
+}
+
+async fn remove_summary(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<Value>> {
+    require_chat(&app, &id)?;
+    app.db.remove_summary(&id)?;
+    Ok(Json(json!({"removed":true})))
 }
 
 #[derive(Deserialize)]

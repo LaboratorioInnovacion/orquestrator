@@ -1,4 +1,5 @@
 import { setupProjects } from './projects.js';
+import { setupSummary } from './summary.js';
 
 const $ = id => document.getElementById(id);
 const desktop = document.body.classList.contains('desktop');
@@ -36,7 +37,11 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
 }
 
 const note = text => { $('notice').textContent = text; };
-const projects = setupProjects({api, note});
+const summaries = setupSummary(api);
+const projects = setupProjects({api, note, openSource: item => {
+  $('show-chat').click();
+  void open(item).then(() => { if (session === item.id) $('chat-summary').open = true; }).catch(error => note(error.message));
+}});
 $('show-chat').onclick = () => {
   projects.hide();
   $('workspace').hidden = false;
@@ -191,6 +196,7 @@ async function open(item) {
   streaming?.abort();
   const view = ++generation;
   session = item.id;
+  summaries.attach(session);
   savedSession(session);
   document.body.classList.remove('desktop-home');
   currentRun = undefined;
@@ -323,6 +329,7 @@ $('logout').onclick = () => {
   projects.reset();
   $('workspace-nav').hidden = true;
   session = '';
+  summaries.attach('');
   generation++;
   settingsVersion++;
   loading = false;
@@ -383,6 +390,7 @@ $('compose').onsubmit = async event => {
       const created = await api('/sessions', {title:[...prompt].slice(0,48).join('')});
       if (view !== generation) return;
       session = created.id;
+      summaries.attach(session);
       savedSession(session);
       document.body.classList.remove('desktop-home');
       $('session-title').textContent = created.title;

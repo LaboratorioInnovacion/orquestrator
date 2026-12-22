@@ -41,6 +41,27 @@
           <form id="model-form" hidden><label for="model">Modelo para el chat</label><div class="actions"><select id="model" required></select><button>Usar modelo</button></div></form>
         </details>
         <h1 id="session-title">Elegí una conversación</h1>
+        <details id="chat-summary" class="project-memory" hidden>
+          <summary>Resumen de la conversación</summary>
+          <p>Guardá decisiones y próximos pasos en la memoria de un proyecto. Sus tareas pueden recuperar este resumen.</p>
+          <p id="summary-status" role="status"></p>
+          <form id="summary-form" hidden>
+            <fieldset id="summary-fields">
+              <label for="summary-project">Proyecto</label>
+              <select id="summary-project" required></select>
+              <label for="summary-title">Título del resumen</label>
+              <input id="summary-title" maxlength="200" required>
+              <label for="summary-content">Resumen</label>
+              <textarea id="summary-content" rows="4" maxlength="8000" required></textarea>
+              <div class="actions">
+                <button id="summary-preview" type="button" class="secondary">Previsualizar resumen</button>
+                <button id="summary-save" type="submit" disabled>Guardar resumen</button>
+                <button id="summary-remove" type="button" class="secondary" hidden>Eliminar resumen</button>
+              </div>
+              <pre id="summary-preview-output" aria-label="Resumen redactado" hidden></pre>
+            </fieldset>
+          </form>
+        </details>
         <div id="thread" hidden>
           <div id="messages" role="log" aria-label="Mensajes"></div>
           <form id="compose"><label for="prompt">Tu mensaje</label><textarea id="prompt" rows="3" maxlength="12000" required></textarea>
@@ -98,6 +119,7 @@
             <p id="memory-status" role="status"></p>
             <ul id="memory-results" aria-label="Observaciones guardadas"></ul>
             <form id="memory-form" hidden>
+              <button id="memory-source" type="button" class="secondary" hidden>Abrir conversación de origen</button>
               <label for="memory-kind">Tipo</label>
               <select id="memory-kind">
                 <option value="fact">Hecho</option><option value="decision">Decisión</option>

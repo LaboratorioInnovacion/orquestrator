@@ -46,8 +46,8 @@ function taskFields(task = {}) {
   $('task-fields').append(card);
 }
 
-export function setupProjects({api,note}) {
-  const memory = setupMemory(api);
+export function setupProjects({api,note,openSource}) {
+  const memory = setupMemory(api, openSource);
   let project;
   let draft;
   let draftState;

@@ -1,4 +1,4 @@
-use super::{Db, Result};
+use super::{Db, Result, Session};
 use crate::memory::Sanitized;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -20,6 +20,14 @@ pub struct Observation {
     pub content: String,
     pub tags: Vec<String>,
     pub updated_at: String,
+    pub source: Option<Session>,
+}
+
+#[derive(Serialize)]
+pub struct Summary {
+    pub project: String,
+    pub title: String,
+    pub content: String,
 }
 
 #[derive(Serialize)]
@@ -47,7 +55,7 @@ impl Db {
         conn.query_row(
             "
             INSERT INTO memory_observations(id,project,kind,title,content,tags)
-            VALUES(?1,?2,?3,?4,?5,?6) RETURNING id,kind,title,content,tags,updated_at
+            VALUES(?1,?2,?3,?4,?5,?6) RETURNING id,kind,title,content,tags,updated_at,NULL,NULL
         ",
             params![
                 id,
@@ -70,19 +78,80 @@ impl Db {
         let tags = serde_json::to_string(&item.tags).expect("etiquetas serializables");
         self.0.lock().unwrap().query_row("
             UPDATE memory_observations SET kind=?3,title=?4,content=?5,tags=?6,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-            WHERE project=?1 AND id=?2 RETURNING id,kind,title,content,tags,updated_at
+            WHERE project=?1 AND id=?2 AND NOT EXISTS(SELECT 1 FROM session_summaries WHERE observation=?2)
+            RETURNING id,kind,title,content,tags,updated_at,NULL,NULL
         ",params![project,id,item.kind.name(),item.title,item.content,tags],observation_row).optional()
     }
 
     pub fn remove_memory(&self, project: &str, id: &str) -> Result<bool> {
         Ok(self.0.lock().unwrap().execute(
-            "DELETE FROM memory_observations WHERE project=?1 AND id=?2",
+            "DELETE FROM memory_observations WHERE project=?1 AND id=?2
+             AND NOT EXISTS(SELECT 1 FROM session_summaries WHERE observation=?2)",
             params![project, id],
         )? > 0)
     }
 
     pub fn memory(&self, project: &str, id: &str) -> Result<Option<Observation>> {
         detail(&self.0.lock().unwrap(), project, id)
+    }
+
+    pub fn summary(&self, session: &str) -> Result<Option<Summary>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT m.project,m.title,m.content FROM session_summaries s
+             JOIN memory_observations m ON m.id=s.observation WHERE s.session=?1",
+                [session],
+                |row| {
+                    Ok(Summary {
+                        project: row.get(0)?,
+                        title: row.get(1)?,
+                        content: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub fn save_summary(&self, session: &str, summary: Summary) -> Result<Summary> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT observation FROM session_summaries WHERE session=?1",
+                [session],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(id) = previous {
+            tx.execute(
+                "UPDATE memory_observations SET project=?2,title=?3,content=?4,
+                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
+                params![id, summary.project, summary.title, summary.content],
+            )?;
+        } else {
+            let id = Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO memory_observations(id,project,kind,title,content,tags)
+                 VALUES(?1,?2,'handoff',?3,?4,'[]')",
+                params![id, summary.project, summary.title, summary.content],
+            )?;
+            tx.execute(
+                "INSERT INTO session_summaries VALUES(?1,?2)",
+                params![session, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(summary)
+    }
+
+    pub fn remove_summary(&self, session: &str) -> Result<()> {
+        self.0.lock().unwrap().execute(
+            "DELETE FROM memory_observations WHERE id=(SELECT observation FROM session_summaries WHERE session=?1)",
+            [session],
+        )?;
+        Ok(())
     }
 
     pub fn recent_memory(&self, project: &str) -> Result<Vec<Hit>> {
@@ -143,9 +212,16 @@ pub(super) fn search(
 }
 
 pub(super) fn detail(conn: &Connection, project: &str, id: &str) -> Result<Option<Observation>> {
-    conn.query_row("
-        SELECT id,kind,title,content,tags,updated_at FROM memory_observations WHERE project=?1 AND id=?2
-    ",params![project,id],observation_row).optional()
+    conn.query_row(
+        "
+        SELECT m.id,m.kind,m.title,m.content,m.tags,m.updated_at,s.id,s.title
+        FROM memory_observations m LEFT JOIN session_summaries ss ON ss.observation=m.id
+        LEFT JOIN sessions s ON s.id=ss.session WHERE m.project=?1 AND m.id=?2
+    ",
+        params![project, id],
+        observation_row,
+    )
+    .optional()
 }
 
 fn decode<T: serde::de::DeserializeOwned>(row: &rusqlite::Row<'_>, index: usize) -> Result<T> {
@@ -169,6 +245,15 @@ fn hit_row(row: &rusqlite::Row<'_>) -> Result<Hit> {
 }
 
 fn observation_row(row: &rusqlite::Row<'_>) -> Result<Observation> {
+    let source = row
+        .get::<_, Option<String>>(6)?
+        .map(|id| {
+            Ok::<_, rusqlite::Error>(Session {
+                id,
+                title: row.get(7)?,
+            })
+        })
+        .transpose()?;
     Ok(Observation {
         id: row.get(0)?,
         kind: row.get(1)?,
@@ -176,5 +261,6 @@ fn observation_row(row: &rusqlite::Row<'_>) -> Result<Observation> {
         content: row.get(3)?,
         tags: decode(row, 4)?,
         updated_at: row.get(5)?,
+        source,
     })
 }
