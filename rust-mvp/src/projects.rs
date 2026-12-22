@@ -21,17 +21,22 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/projects/{id}/tasks/{key}/review", post(review))
 }
 
+pub(crate) fn validate_header(title: &mut String, objective: &mut String) -> Api<()> {
+    *title = title.trim().to_owned();
+    *objective = objective.trim().to_owned();
+    if title.is_empty()
+        || title.chars().count() > 120
+        || objective.is_empty()
+        || objective.len() > 6000
+    {
+        return Err(bad("Indicá un nombre y un objetivo de hasta 6.000 bytes."));
+    }
+    Ok(())
+}
+
 impl Plan {
-    fn validate(mut self) -> Api<Self> {
-        self.title = self.title.trim().to_owned();
-        self.objective = self.objective.trim().to_owned();
-        if self.title.is_empty()
-            || self.title.chars().count() > 120
-            || self.objective.is_empty()
-            || self.objective.len() > 6000
-        {
-            return Err(bad("Indicá un nombre y un objetivo de hasta 6.000 bytes."));
-        }
+    pub(crate) fn validate(mut self) -> Api<Self> {
+        validate_header(&mut self.title, &mut self.objective)?;
         if !(1..=20).contains(&self.tasks.len()) {
             return Err(bad("El plan debe tener entre una y veinte tareas."));
         }
@@ -161,17 +166,14 @@ pub async fn schedule(app: Arc<App>) {
 }
 
 fn dispatch(app: &Arc<App>) -> rusqlite::Result<()> {
-    let model = match app.provider {
-        Provider::Demo => "demo".to_owned(),
-        Provider::Codex(_) => {
-            let Some(model) = app.db.model()? else {
-                return Ok(());
-            };
-            model
-        }
+    let Some(model) = app.selected_model()? else {
+        return Ok(());
     };
     let mut control = app.control.lock().unwrap();
-    while control.active.len() < 4 && !control.link.pending() && !app.shutdown.is_cancelled() {
+    while control.active.len() < crate::MAX_ACTIVE_RUNS
+        && !control.link.pending()
+        && !app.shutdown.is_cancelled()
+    {
         let Some(claim) = app.db.claim_task(&model)? else {
             break;
         };

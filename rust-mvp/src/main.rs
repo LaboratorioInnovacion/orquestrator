@@ -1,5 +1,6 @@
 mod db;
 mod opencode;
+mod planning;
 mod projects;
 
 use axum::{
@@ -76,6 +77,8 @@ impl Link {
     }
 }
 
+const MAX_ACTIVE_RUNS: usize = 4;
+
 struct Control {
     active: HashMap<String, CancellationToken>,
     link: Link,
@@ -87,6 +90,29 @@ struct App {
     owner: String,
     control: Mutex<Control>,
     shutdown: CancellationToken,
+}
+
+impl App {
+    fn selected_model(&self) -> db::Result<Option<String>> {
+        match &self.provider {
+            Provider::Demo => Ok(Some("demo".to_owned())),
+            Provider::Codex(_) => self.db.model(),
+        }
+    }
+}
+
+impl Control {
+    fn check_run_capacity(&self) -> Api<()> {
+        if self.link.pending() {
+            return Err(conflict(
+                "Terminá la vinculación con Codex antes de iniciar una ejecución.",
+            ));
+        }
+        if self.active.len() >= MAX_ACTIVE_RUNS {
+            return Err(conflict("Ya hay cuatro ejecuciones en curso."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -265,24 +291,15 @@ async fn start_run(
     if !app.db.exists(&session)? {
         return Err(missing());
     }
-    let model = match app.provider {
-        Provider::Demo => "demo".to_owned(),
-        Provider::Codex(_) => app
-            .db
-            .model()?
-            .ok_or_else(|| bad("Primero vinculá Codex y elegí un modelo."))?,
-    };
+    let model = app
+        .selected_model()?
+        .ok_or_else(|| bad("Primero vinculá Codex y elegí un modelo."))?;
     let id = Uuid::new_v4().to_string();
     let cancellation = app.shutdown.child_token();
     let past = app.db.history(&session)?;
     {
         let mut control = app.control.lock().unwrap();
-        if control.link.pending() {
-            return Err(conflict("Terminá la vinculación antes de enviar mensajes."));
-        }
-        if control.active.len() >= 4 {
-            return Err(conflict("Ya hay cuatro ejecuciones en curso."));
-        }
+        control.check_run_capacity()?;
         if let Err(error) = app.db.start(&id, &session, prompt, &model) {
             if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(conflict(
@@ -307,6 +324,7 @@ async fn start_run(
 enum RunKind {
     Chat(Vec<db::Run>),
     Task(String),
+    Plan(db::drafts::DraftRequest),
 }
 
 async fn run(
@@ -320,12 +338,17 @@ async fn run(
     let result = match &app.provider {
         Provider::Demo => {
             let example;
+            let proposal;
             let chunks = match &kind {
                 RunKind::Chat(_) => [
                     "Este es un chat de demostración. ",
                     "Tu mensaje fue: ",
                     &prompt,
                 ],
+                RunKind::Plan(_) => {
+                    proposal = planning::demo_plan();
+                    ["", "", &proposal]
+                }
                 RunKind::Task(key) => {
                     example = format!("La tarea «{key}» terminó.");
                     [
@@ -341,7 +364,7 @@ async fn run(
                     _ = cancellation.cancelled() => break,
                     _ = time::sleep(Duration::from_millis(280)) => {}
                 }
-                if app.db.delta(&id, chunk).is_err() {
+                if !matches!(&kind, RunKind::Plan(_)) && app.db.delta(&id, chunk).is_err() {
                     break;
                 }
                 output.push_str(chunk);
@@ -351,7 +374,7 @@ async fn run(
         Provider::Codex(client) => {
             let past = match &kind {
                 RunKind::Chat(history) => history.as_slice(),
-                RunKind::Task(_) => &[],
+                RunKind::Task(_) | RunKind::Plan(_) => &[],
             };
             let mut used = prompt.len();
             let mut memory = Vec::new();
@@ -375,10 +398,16 @@ async fn run(
             messages.push(json!({"role":"user","content":prompt}));
             client
                 .complete(&model, &messages, cancellation.clone(), |part| {
-                    app.db.delta(&id, part).is_ok()
+                    matches!(&kind, RunKind::Plan(_)) || app.db.delta(&id, part).is_ok()
                 })
                 .await
         }
+    };
+    let result = match &kind {
+        RunKind::Plan(objective) if !cancellation.is_cancelled() => {
+            result.and_then(|reply| planning::normalize(objective, &reply))
+        }
+        _ => result,
     };
     let mut control = app.control.lock().unwrap();
     let final_state = if cancellation.is_cancelled() {
@@ -458,6 +487,7 @@ async fn events(
 fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .merge(projects::routes())
+        .merge(planning::routes())
         .route("/settings", get(settings))
         .route("/codex/device", get(link_status).post(start_link))
         .route("/model", post(select_model))

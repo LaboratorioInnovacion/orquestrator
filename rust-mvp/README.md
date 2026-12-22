@@ -11,6 +11,15 @@ Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exito
 
 El ZIP incluye OpenCode 1.19.6. Los datos se guardan en `%LOCALAPPDATA%\orquestrator-rust` y la demo usa una subcarpeta. El daemon escucha solo en loopback en el puerto 3300. Podés elegir otro puerto con `--port`. Mantené la ventana abierta mientras usás el chat. Para un cierre ordenado, presioná Ctrl+C.
 
+## Generar un plan desde un objetivo
+
+1. Abrí **Proyectos → Nuevo proyecto**, escribí el nombre y el objetivo, y pulsá **Generar borrador**.
+2. El coordinador propone tareas, perfiles y dependencias. La demo usa un plan simulado. En modo Codex, el coordinador utiliza el modelo que elegiste en **Chat**.
+3. Revisá la propuesta y editá las tareas si hace falta. Podés volver a abrirla desde **Borradores**. El daemon rechaza propuestas con claves duplicadas, dependencias desconocidas o ciclos.
+4. Pulsá **Guardar plan**. Se crea un proyecto pausado. Elegí **Activar plan** cuando quieras iniciar las tareas.
+
+El borrador queda en SQLite. Si se cancela o el modelo devuelve un plan inválido, el panel conserva el estado y permite solicitar otro intento.
+
 ## Ejecutar un plan de ejemplo
 
 1. Abrí **Proyectos → Nuevo proyecto → Cargar ejemplo** y guardá el plan.
@@ -38,5 +47,5 @@ En Linux los datos se guardan bajo `XDG_DATA_HOME` o `~/.local/share/orquestrato
 - La demo prueba chat, streaming, cancelación y reapertura.
 - OpenCode maneja la credencial de Codex. El daemon crea una sesión temporal con herramientas nativas denegadas, y guarda mensajes y eventos por conversación. Los modelos provienen del catálogo que expone OpenCode.
 - Las ejecuciones tienen un tiempo máximo y nunca se reenvían automáticamente después de una interrupción. El daemon cierra el OpenCode que inició durante un apagado ordenado. Un servidor OpenCode externo conserva su propio ciclo de vida.
-- El motor de proyectos admite planes manuales, ejecución por dependencias y revisión humana de entregas. La planificación automática, el mantenimiento de VPS, Engram, la TUI y Tauri quedan para fases posteriores. El prototipo usa su propia base SQLite.
+- El motor de proyectos admite planes manuales o propuestos por el modelo, ejecución por dependencias y revisión humana de entregas. El mantenimiento de VPS, Engram, la TUI y Tauri quedan para fases posteriores. El prototipo usa su propia base SQLite.
 - El flujo de Codex requiere que OpenCode llegue a `auth.openai.com` y `chatgpt.com`, y que autorices la cuenta desde el navegador. El entorno Cloud de prueba bloquea esos dominios. Las pruebas de autorización usan un proveedor simulado sin credenciales reales.

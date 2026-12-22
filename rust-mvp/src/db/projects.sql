@@ -23,3 +23,9 @@ CREATE TABLE IF NOT EXISTS task_reviews (
     note TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS runs_by_session ON runs(session);
+CREATE TABLE IF NOT EXISTS plan_drafts (
+    run TEXT PRIMARY KEY REFERENCES runs(id),
+    session TEXT NOT NULL UNIQUE REFERENCES sessions(id),
+    title TEXT NOT NULL, objective TEXT NOT NULL,
+    project TEXT UNIQUE REFERENCES projects(id)
+) STRICT;

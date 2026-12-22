@@ -1,12 +1,12 @@
 use super::{Db, Result, record_start};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 pub const MAX_ATTEMPTS: i64 = 3;
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Researcher,
@@ -24,7 +24,8 @@ impl Role {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskInput {
     pub key: String,
     pub role: Role,
@@ -33,7 +34,7 @@ pub struct TaskInput {
     pub depends_on: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Plan {
     pub title: String,
     pub objective: String,
@@ -107,43 +108,9 @@ impl Decision {
 
 impl Db {
     pub fn create_project(&self, plan: Plan) -> Result<Project> {
-        let project = Project {
-            id: Uuid::new_v4().to_string(),
-            title: plan.title,
-            objective: plan.objective,
-            active: false,
-        };
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO projects(id,title,objective) VALUES(?1,?2,?3)",
-            params![project.id, project.title, project.objective],
-        )?;
-        for task in &plan.tasks {
-            let session = Uuid::new_v4().to_string();
-            tx.execute(
-                "INSERT INTO sessions VALUES(?1,?2)",
-                params![session, task.key],
-            )?;
-            tx.execute(
-                "INSERT INTO tasks(project,key,role,instruction,session) VALUES(?1,?2,?3,?4,?5)",
-                params![
-                    project.id,
-                    task.key,
-                    task.role.name(),
-                    task.instruction,
-                    session
-                ],
-            )?;
-        }
-        for task in &plan.tasks {
-            for dependency in &task.depends_on {
-                tx.execute(
-                    "INSERT INTO task_dependencies VALUES(?1,?2,?3)",
-                    params![project.id, task.key, dependency],
-                )?;
-            }
-        }
+        let project = insert_project(&tx, plan)?;
         tx.commit()?;
         Ok(project)
     }
@@ -341,11 +308,50 @@ impl Db {
     }
 }
 
-fn project_row(row: &rusqlite::Row<'_>) -> Result<Project> {
+pub(super) fn project_row(row: &rusqlite::Row<'_>) -> Result<Project> {
     Ok(Project {
         id: row.get(0)?,
         title: row.get(1)?,
         objective: row.get(2)?,
         active: row.get(3)?,
     })
+}
+
+pub(super) fn insert_project(tx: &Connection, plan: Plan) -> Result<Project> {
+    let project = Project {
+        id: Uuid::new_v4().to_string(),
+        title: plan.title,
+        objective: plan.objective,
+        active: false,
+    };
+    tx.execute(
+        "INSERT INTO projects(id,title,objective) VALUES(?1,?2,?3)",
+        params![project.id, project.title, project.objective],
+    )?;
+    for task in &plan.tasks {
+        let session = Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO sessions VALUES(?1,?2)",
+            params![session, task.key],
+        )?;
+        tx.execute(
+            "INSERT INTO tasks(project,key,role,instruction,session) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                project.id,
+                task.key,
+                task.role.name(),
+                task.instruction,
+                session
+            ],
+        )?;
+    }
+    for task in &plan.tasks {
+        for dependency in &task.depends_on {
+            tx.execute(
+                "INSERT INTO task_dependencies VALUES(?1,?2,?3)",
+                params![project.id, task.key, dependency],
+            )?;
+        }
+    }
+    Ok(project)
 }

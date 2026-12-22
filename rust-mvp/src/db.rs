@@ -1,3 +1,4 @@
+pub mod drafts;
 pub mod projects;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -67,7 +68,7 @@ impl Db {
 
     pub fn list(&self) -> Result<Vec<Session>> {
         let conn = self.0.lock().unwrap();
-        conn.prepare("SELECT id,title FROM sessions WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=sessions.id) ORDER BY rowid DESC LIMIT 250")?
+        conn.prepare("SELECT id,title FROM sessions WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=sessions.id) AND NOT EXISTS (SELECT 1 FROM plan_drafts WHERE session=sessions.id) ORDER BY rowid DESC LIMIT 250")?
             .query_map([], |row| {
                 Ok(Session {
                     id: row.get(0)?,
@@ -88,7 +89,7 @@ impl Db {
 
     pub fn exists(&self, session: &str) -> Result<bool> {
         self.0.lock().unwrap().query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM tasks WHERE session=?1))",
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM tasks WHERE session=?1) AND NOT EXISTS (SELECT 1 FROM plan_drafts WHERE session=?1))",
             [session],
             |row| row.get(0),
         )

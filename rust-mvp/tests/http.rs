@@ -310,3 +310,104 @@ async fn project_dependencies_need_approval_and_corrections_preserve_attempts() 
     );
     assert_eq!(saved["tasks"][1]["runs"][0]["note"], "Agregá fechas.");
 }
+
+#[tokio::test]
+async fn draft_can_be_reopened_edited_and_published_without_dispatching_tasks() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let original = daemon
+        .post(
+            "/api/plan-drafts",
+            json!({
+                "title":"Informe nuevo", "objective":"Organizar un informe de ejemplo."
+            }),
+        )
+        .await;
+    let path = format!("/api/plan-drafts/{}", original["id"].as_str().unwrap());
+    let publication = format!("{path}/publish");
+    let planned = json!({
+        "title":"Informe revisado", "objective":"Validar entregas.",
+        "tasks":[{"key":"informe","role":"executor","instruction":"Prepará el resumen revisado."}]
+    });
+    assert_eq!(
+        daemon.request(&publication, planned.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
+    let events = daemon
+        .get(&format!(
+            "/api/runs/{}/events",
+            original["id"].as_str().unwrap()
+        ))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(events.contains("\"kind\":\"completed\""));
+    assert_eq!(
+        daemon
+            .get("/api/projects")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        daemon
+            .get("/api/sessions")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    drop(daemon);
+
+    let reopened = Daemon::start(directory.path());
+    let draft: Value = reopened.get(&path).await.json().await.unwrap();
+    assert_eq!(draft["state"], "completed");
+    assert_eq!(draft["plan"]["title"], "Informe nuevo");
+    assert_eq!(
+        draft["plan"]["tasks"][2]["depends_on"],
+        json!(["analizar", "criterios"])
+    );
+    let bad_edit = json!({
+        "title":"Edición con ciclo", "objective":"Validar ciclos.",
+        "tasks":[{"key":"loop","role":"executor","instruction":"Prueba de ciclo","depends_on":["loop"]}]
+    });
+    assert_eq!(
+        reopened.request(&publication, bad_edit).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let (first, duplicate) = tokio::join!(
+        reopened.post(&publication, planned.clone()),
+        reopened.post(&publication, planned)
+    );
+    assert_eq!(first["id"], duplicate["id"]);
+    assert_eq!(first["title"], "Informe revisado");
+    let project_path = format!("/api/projects/{}", first["id"].as_str().unwrap());
+    let project: Value = reopened.get(&project_path).await.json().await.unwrap();
+    assert_eq!(project["project"]["active"], false);
+    assert_eq!(
+        project["tasks"][0]["instruction"],
+        "Prepará el resumen revisado."
+    );
+    assert_eq!(project["tasks"][0]["runs"], json!([]));
+    assert_eq!(
+        reopened
+            .get("/api/plan-drafts")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+
+    reopened
+        .post(&format!("{project_path}/active"), json!({"active":true}))
+        .await;
+    wait_project(&reopened, &project_path, |s| {
+        s["tasks"][0]["state"] == "review"
+    })
+    .await;
+}

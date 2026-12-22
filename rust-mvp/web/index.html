@@ -52,6 +52,10 @@
         <h2>Proyectos</h2>
         <ul id="project-list" aria-label="Proyectos guardados"></ul>
         <button id="new-project" type="button">Nuevo proyecto</button>
+        <div id="draft-list-group" hidden>
+          <h2>Borradores</h2>
+          <ul id="draft-list" aria-label="Borradores generados"></ul>
+        </div>
       </aside>
       <section class="chat">
         <form id="plan-form" hidden>
@@ -60,6 +64,11 @@
           <input id="project-title" maxlength="120" required>
           <label for="objective">Objetivo</label>
           <textarea id="objective" rows="2" required></textarea>
+          <div class="actions">
+            <button id="generate-draft" type="button">Generar borrador</button>
+            <button id="cancel-draft" type="button" class="secondary" hidden>Cancelar borrador</button>
+          </div>
+          <p id="draft-status" role="status" hidden></p>
           <div id="task-fields"></div>
           <div class="actions">
             <button id="add-task" type="button" class="secondary">Añadir tarea</button>

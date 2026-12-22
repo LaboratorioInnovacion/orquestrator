@@ -46,6 +46,8 @@ function taskFields(task = {}) {
 
 export function setupProjects({api,note}) {
   let project;
+  let draft;
+  let draftState;
   let generation = 0;
   let timer;
   let signature;
@@ -60,9 +62,11 @@ export function setupProjects({api,note}) {
   function reset() {
     hide();
     project = undefined;
+    draft = undefined;
     signature = undefined;
     $('plan-form').reset();
     $('project-list').replaceChildren();
+    $('draft-list').replaceChildren();
     $('project-tasks').replaceChildren();
   }
 
@@ -70,6 +74,8 @@ export function setupProjects({api,note}) {
     generation++;
     clearTimeout(timer);
     project = undefined;
+    draft = undefined;
+    showDraftState(undefined);
     $('plan-form').hidden = false;
     $('project-view').hidden = true;
     $('plan-form').reset();
@@ -80,7 +86,7 @@ export function setupProjects({api,note}) {
 
   async function list() {
     const view = generation;
-    const items = await api('/projects');
+    const [items, drafts] = await Promise.all([api('/projects'),api('/plan-drafts')]);
     if (generation !== view) return;
     $('project-list').replaceChildren(...items.map(item => {
       const li = element('li');
@@ -90,14 +96,25 @@ export function setupProjects({api,note}) {
       li.append(select);
       return li;
     }));
-    return items;
+    $('draft-list-group').hidden = !drafts.length;
+    $('draft-list').replaceChildren(...drafts.map(item => {
+      const li = element('li');
+      const select = button(item.title, () => void openDraft(item.id).catch(error => note(error.message)), true);
+      select.dataset.draft = item.id;
+      if (item.id === draft) select.setAttribute('aria-current','true');
+      li.append(select);
+      return li;
+    }));
+    return {items,drafts};
   }
 
   async function show() {
     $('project-workspace').hidden = false;
-    const items = await list();
-    if (!items) return;
-    if (project || items.length) await open(project ?? items[0].id);
+    const lists = await list();
+    if (!lists) return;
+    if (draft) await openDraft(draft);
+    else if (project || lists.items.length) await open(project ?? lists.items[0].id);
+    else if (lists.drafts.length) await openDraft(lists.drafts[0].id);
     else showForm();
   }
 
@@ -106,6 +123,8 @@ export function setupProjects({api,note}) {
     signature = undefined;
     clearTimeout(timer);
     project = id;
+    draft = undefined;
+    draftState = undefined;
     $('plan-form').hidden = true;
     $('project-view').hidden = false;
     $('project-tasks').replaceChildren();
@@ -114,6 +133,71 @@ export function setupProjects({api,note}) {
       else button.removeAttribute('aria-current');
     }
     await refresh(generation);
+  }
+
+  function showDraftState(state, message) {
+    draftState = state;
+    const waiting = state === 'running';
+    const canEdit = !state || state === 'completed';
+    $('generate-draft').disabled = waiting;
+    $('cancel-draft').hidden = !waiting;
+    $('project-title').readOnly = waiting;
+    $('objective').readOnly = waiting;
+    $('task-fields').hidden = !canEdit;
+    $('add-task').hidden = !canEdit;
+    $('example-plan').hidden = !!state;
+    $('plan-form').querySelector('button[type=submit]').disabled = !canEdit;
+    $('draft-status').hidden = !message;
+    $('draft-status').textContent = message ?? '';
+  }
+
+  async function openDraft(id) {
+    const view = ++generation;
+    clearTimeout(timer);
+    project = undefined;
+    draft = id;
+    for (const button of $('draft-list').querySelectorAll('button')) {
+      if (button.dataset.draft === draft) button.setAttribute('aria-current','true');
+      else button.removeAttribute('aria-current');
+    }
+    $('project-view').hidden = true;
+    $('plan-form').hidden = false;
+    showDraftState('running', 'Cargando borrador…');
+    try { await readDraft(view, true); }
+    catch (error) {
+      if (view === generation) showDraftState('failed','No se pudo cargar el borrador. Volvé a abrirlo desde la lista.');
+      throw error;
+    }
+  }
+
+  async function readDraft(view, fillHeader = false) {
+    if (view !== generation || !draft) return;
+    const data = await api('/plan-drafts/' + draft);
+    if (view !== generation) return;
+    if (data.project) {
+      await open(data.project);
+      await list();
+      return;
+    }
+    if (fillHeader) {
+      $('project-title').value = data.title;
+      $('objective').value = data.objective;
+    }
+    if (data.state === 'running') {
+      showDraftState('running','El coordinador está preparando un borrador.');
+      timer = setTimeout(() => void readDraft(view).catch(error => {
+        if (view === generation) {
+          showDraftState('failed','No se pudo actualizar el borrador. Volvé a abrirlo desde la lista.');
+          note(error.message);
+        }
+      }), 700);
+    } else if (data.state === 'completed') {
+      $('task-fields').replaceChildren();
+      for (const task of data.plan.tasks) taskFields(task);
+      showDraftState('completed','Borrador listo. Revisá las tareas antes de guardar el plan.');
+    } else {
+      showDraftState(data.state, data.error ?? 'La generación se interrumpió. Podés solicitar otra.');
+    }
   }
 
   async function refresh(view) {
@@ -217,6 +301,35 @@ export function setupProjects({api,note}) {
     return card;
   }
 
+  $('generate-draft').onclick = async () => {
+    if (!$('project-title').reportValidity() || !$('objective').reportValidity()) return;
+    const view = generation;
+    const title = $('project-title').value;
+    const objective = $('objective').value;
+    $('generate-draft').disabled = true;
+    try {
+      const created = await api('/plan-drafts',{title,objective});
+      if (view !== generation) return;
+      await openDraft(created.id);
+      await list();
+      note('');
+    } catch (error) {
+      if (view === generation) note(error.message);
+    } finally {
+      $('generate-draft').disabled = draftState === 'running';
+    }
+  };
+  $('cancel-draft').onclick = async () => {
+    if (!draft) return;
+    const view = generation;
+    try {
+      await api('/runs/' + draft + '/cancel', {});
+      if (view === generation) $('draft-status').textContent = 'Cancelando el borrador…';
+    } catch (error) {
+      if (view === generation) note(error.message);
+    }
+  };
+
   $('new-project').onclick = showForm;
   $('project-refresh').onclick = () => void refresh(generation).catch(error => note(error.message));
   $('add-task').onclick = () => {
@@ -241,13 +354,14 @@ export function setupProjects({api,note}) {
         return {key:value('key'),role:value('role'),instruction:value('instruction'),
           depends_on: value('dependencies').split(',').map(text => text.trim()).filter(Boolean)};
       });
-      const created = await api('/projects',{title:$('project-title').value,objective:$('objective').value,tasks});
+      const path = draft ? `/plan-drafts/${draft}/publish` : '/projects';
+      const created = await api(path,{title:$('project-title').value,objective:$('objective').value,tasks});
       if (generation !== view) return;
       await open(created.id);
       await list();
       note('Plan guardado. Activá el proyecto para empezar.');
     } catch (error) { note(error.message); }
-    finally { submit.disabled = false; }
+    finally { submit.disabled = !!draftState && draftState !== 'completed'; }
   };
   return {show,hide,reset};
 }
