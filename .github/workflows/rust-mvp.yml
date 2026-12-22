@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
-      - run: cargo +stable test --locked
+      - run: cargo +stable test --locked --release
       - run: cargo +stable build --locked --release
       - name: Armar paquete portátil
         env:
@@ -43,6 +43,7 @@ jobs:
           rmdir bundle/package/bin bundle/package
           rm "bundle/$PACKAGE-1.19.6.tgz"
           cp README.md bundle/LEEME.md
+          cp OPENCODE-LICENSE.txt bundle/
           if [ -n "$SUFFIX" ]; then cp Probar-demo.cmd bundle/; fi
       - uses: actions/upload-artifact@v4
         with:
