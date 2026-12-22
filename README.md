@@ -59,3 +59,5 @@ El [agente de seguridad para VPS Ubuntu](docs/VPS.md) consulta diariamente aviso
 El [criterio de código abierto y autonomía](docs/OPEN_SOURCE.md) cubre la selección de componentes y el control local de licencias con `npm run licenses`.
 
 Compose activa Engram 3.8.0 para memoria de conversaciones por proyecto. El historial operativo se guarda en SQLite. Ambos persisten en el volumen `orquestrator-data`. Para ejecutar fuera de Compose, configurá `ENGRAM_BINARY` con la ruta del binario local y `SQLITE_PATH` para cambiar la ubicación de la base. La [guía de operación](docs/RUNBOOK.md) incluye la importación desde PostgreSQL.
+
+Si usás una suscripción de ChatGPT para acceder a Codex, podés configurar el SDK de OpenCode como proveedor del orquestador. La [guía de OpenCode](docs/OPENCODE.md) cubre el acceso por código de dispositivo en el VPS y el acceso por navegador en una instalación local.

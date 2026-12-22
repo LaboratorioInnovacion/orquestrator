@@ -1,5 +1,6 @@
 import { buildApp } from './app.ts';
 import { Store } from '../../packages/database/store.ts';
+import { configuredModel } from '../runtime/configure-model.ts';
 import { ChatProvider } from '../runtime/model.ts';
 import { startEngram } from '../runtime/engram.ts';
 import { Worker } from '../runtime/worker.ts';
@@ -10,8 +11,7 @@ const token=process.env.ORCHESTRATOR_TOKEN??'';
 if(token.length<32) throw new Error('Configurar ORCHESTRATOR_TOKEN con al menos 32 caracteres.');
 const store = new Store(process.env.SQLITE_PATH || './data/orquestrator.sqlite');
 await store.migrate();
-const model=process.env.MODEL_NAME && process.env.MODEL_BASE_URL
-  ?new ChatProvider(process.env.MODEL_NAME,process.env.MODEL_BASE_URL,process.env.MODEL_API_KEY??''):undefined;
+const model = configuredModel(process.env);
 const fallbackName = process.env.MODEL_FALLBACK_NAME;
 const fallbackUrl = process.env.MODEL_FALLBACK_BASE_URL;
 if ((fallbackName || fallbackUrl || process.env.MODEL_FALLBACK_API_KEY) && (!model || !fallbackName || !fallbackUrl)) {

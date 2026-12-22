@@ -6,6 +6,7 @@ import { schedule, type TaskSnapshot } from '../orchestrator/scheduler.ts';
 import { artifact, executeTool, toolSpecs, type RunContext } from './tools.ts';
 import type { Engram } from './engram.ts';
 import { excerpt, inputBytes, modelContext } from './context.ts';
+import { OpenCodeError } from './opencode.ts';
 import { ModelUnavailable, type ModelProvider, type ChatMessage } from './model.ts';
 
 export class Worker {
@@ -148,9 +149,9 @@ export class Worker {
         if(['waiting_approval','waiting_input'].includes(status)) break;
       }
       if(status==='failed' && !error) error='Se alcanzó el límite de pasos sin entrega.';
-    } catch {
+    } catch (failure) {
       if(signal.aborted) { status=this.stopping ? 'needs_reconciliation' : 'cancelled'; error=this.stopping?'Proceso detenido durante ejecución.':null; }
-      else { status='needs_reconciliation'; error='Ejecución interrumpida; comprobar checkpoints y efectos antes de reintentar.'; }
+      else { status='needs_reconciliation'; error=failure instanceof OpenCodeError ? failure.message : 'Ejecución interrumpida; comprobar checkpoints y efectos antes de reintentar.'; }
     }
     const settled = await this.store.tx(async c=>{
 

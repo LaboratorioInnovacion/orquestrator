@@ -1,0 +1,31 @@
+services:
+  orchestrator:
+    ports: !reset []
+    network_mode: service:opencode
+    depends_on:
+      - opencode
+    environment:
+      MODEL_PROVIDER: opencode
+      OPENCODE_BASE_URL: http://127.0.0.1:4096
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?Configurar OPENCODE_SERVER_PASSWORD}
+      OPENCODE_SERVER_USERNAME: opencode
+  opencode:
+    build:
+      context: deploy/opencode
+    ports:
+      - '127.0.0.1:${PORT:-3000}:3000'
+    environment:
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?Configurar OPENCODE_SERVER_PASSWORD}
+      OPENCODE_SERVER_USERNAME: opencode
+      OPENCODE_CONFIG_CONTENT: '{"permission":{"*":"deny"},"share":"disabled","autoupdate":false,"enabled_providers":["openai"]}'
+    volumes:
+      - opencode-data:/var/lib/opencode
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped
+volumes:
+  opencode-data:

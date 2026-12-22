@@ -20,6 +20,7 @@
     "check:vps-pilot": "node --env-file-if-exists=.env scripts/check-vps-pilot.mjs"
   },
   "dependencies": {
+    "@opencode-ai/sdk": "1.19.6",
     "fastify": "^5.12.8",
     "tsx": "^4.23.15",
     "zod": "^4.6.7"

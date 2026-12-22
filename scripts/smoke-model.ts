@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import { Store } from '../packages/database/store.ts';
-import { ChatProvider } from '../services/runtime/model.ts';
+import { configuredModel } from '../services/runtime/configure-model.ts';
 import { Worker } from '../services/runtime/worker.ts';
 
-const url = process.env.MODEL_BASE_URL;
-const name = process.env.MODEL_NAME;
-if (!url || !name) throw new Error('Configurá MODEL_BASE_URL y MODEL_NAME para probar el modelo.');
-const model = new ChatProvider(name, url, process.env.MODEL_API_KEY ?? '');
+const model = configuredModel(process.env);
+if (!model) throw new Error('Configurá el proveedor y MODEL_NAME para probar el modelo.');
 const store = new Store(':memory:');
 try {
   await store.migrate();
