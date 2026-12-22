@@ -201,16 +201,14 @@ async fn update_button(
         *runtime.pending.lock().await = None;
         match updates::find(handle, data).await {
             Ok(Some(update)) => {
-                status(
-                    handle,
-                    &format!(
-                        "Versión {} disponible. Confirmá para instalarla.",
-                        update.version
-                    ),
-                    true,
-                    false,
+                let message = format!(
+                    "Versión {} disponible. Confirmá para instalarla.",
+                    update.version
                 );
                 *runtime.pending.lock().await = Some(update);
+                runtime.writing.store(false, Ordering::Release);
+                status(handle, &message, true, false);
+                return;
             }
             Ok(None) => status(
                 handle,

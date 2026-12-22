@@ -118,6 +118,7 @@ struct Chat {
     watcher: Option<JoinHandle<()>>,
     updates: mpsc::Sender<Update>,
     input: String,
+    cursor: usize,
     notice: String,
     menu: Option<Menu>,
     filter: String,
@@ -161,6 +162,7 @@ impl Chat {
         self.history.clear();
         self.active = None;
         self.input.clear();
+        self.cursor = 0;
         self.scroll = 0;
         self.notice.clear();
     }
@@ -212,6 +214,7 @@ impl Chat {
             error: None,
         });
         self.input.clear();
+        self.cursor = 0;
         self.notice.clear();
         self.scroll = 0;
         self.watch(run);
@@ -323,6 +326,26 @@ impl Chat {
         Ok(false)
     }
 
+    fn insert(&mut self, text: &str) {
+        let free = 12_000_usize.saturating_sub(self.input.len());
+        let mut count = 0;
+        for character in text.chars() {
+            if count + character.len_utf8() > free {
+                break;
+            }
+            count += character.len_utf8();
+        }
+        self.input.insert_str(self.cursor, &text[..count]);
+        self.cursor += count;
+    }
+
+    fn previous(&self) -> usize {
+        self.input[..self.cursor]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(index, _)| index)
+    }
+
     async fn key(&mut self, key: KeyEvent) -> io::Result<bool> {
         if key.kind == KeyEventKind::Release {
             return Ok(false);
@@ -368,13 +391,30 @@ impl Chat {
         match key.code {
             KeyCode::Esc => return self.action(Command::Cancel).await,
             KeyCode::Char('/') if self.input.is_empty() && !ctrl => self.menu(Menu::Commands),
-            KeyCode::Char(c) if !ctrl && self.input.len() + c.len_utf8() <= 12_000 => {
-                self.input.push(c)
-            }
+            KeyCode::Char(c) if !ctrl => self.insert(c.encode_utf8(&mut [0; 4])),
             KeyCode::Backspace => {
-                self.input.pop();
+                let previous = self.previous();
+                self.input.drain(previous..self.cursor);
+                self.cursor = previous;
             }
-            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => self.input.push('\n'),
+            KeyCode::Left => self.cursor = self.previous(),
+            KeyCode::Right => {
+                self.cursor += self.input[self.cursor..]
+                    .chars()
+                    .next()
+                    .map_or(0, char::len_utf8)
+            }
+            KeyCode::Home => {
+                self.cursor = self.input[..self.cursor]
+                    .rfind('\n')
+                    .map_or(0, |index| index + 1)
+            }
+            KeyCode::End => {
+                self.cursor = self.input[self.cursor..]
+                    .find('\n')
+                    .map_or(self.input.len(), |index| self.cursor + index)
+            }
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => self.insert("\n"),
             KeyCode::Enter => self.submit().await?,
             KeyCode::PageUp => self.scroll = self.scroll.saturating_add(8),
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(8),
@@ -532,7 +572,7 @@ fn render(frame: &mut Frame, app: &Chat) {
                     .style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
                 title,
             );
-            draw_prompt(frame, composer, &input, model);
+            draw_prompt(frame, composer, &input, model, app);
             frame.render_widget(
                 Paragraph::new("ctrl+o sesiones   ctrl+t modelos   ctrl+p comandos").fg(MUTED),
                 keys,
@@ -563,7 +603,7 @@ fn render(frame: &mut Frame, app: &Chat) {
                 .scroll((offset, 0)),
             messages,
         );
-        draw_prompt(frame, composer, &input, model);
+        draw_prompt(frame, composer, &input, model, app);
         if context.width > 0 {
             let mut sidebar = vec![
                 Line::styled("Contexto", Style::default().add_modifier(Modifier::BOLD)),
@@ -600,7 +640,27 @@ fn render(frame: &mut Frame, app: &Chat) {
     }
 }
 
-fn draw_prompt(frame: &mut Frame, area: Rect, input: &str, model: &str) {
+fn draw_prompt(frame: &mut Frame, area: Rect, input: &str, model: &str, app: &Chat) {
+    if app.menu.is_none() && area.width > 6 && area.height > 1 {
+        let room = (area.width - 5) as usize;
+        let prefix = plain(&app.input[..app.cursor]);
+        let mut lines = prefix.split('\n').peekable();
+        let mut row = 0;
+        while let Some(line) = lines.next() {
+            let width = Line::raw(line).width();
+            if lines.peek().is_none() {
+                row += width / room;
+                if row < (area.height - 1) as usize {
+                    frame.set_cursor_position((
+                        area.x + 3 + (width % room) as u16,
+                        area.y + row as u16,
+                    ));
+                }
+            } else {
+                row += width.max(1).div_ceil(room);
+            }
+        }
+    }
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(input.to_owned()),
@@ -726,6 +786,7 @@ async fn terminal(client: LocalClient) -> io::Result<()> {
         watcher: None,
         updates: tx,
         input: String::new(),
+        cursor: 0,
         notice: String::new(),
         menu: None,
         filter: String::new(),
@@ -744,10 +805,7 @@ async fn terminal(client: LocalClient) -> io::Result<()> {
                     Some(Ok(Event::Key(key)))=>match app.key(key).await {
                         Ok(true)=>break, Ok(false)=>{},Err(error)=>app.notice=error.to_string()
                     },
-                    Some(Ok(Event::Paste(content))) if app.menu.is_none()=>{
-                        let max=12_000_usize.saturating_sub(app.input.len());
-                        app.input.extend(plain(&content).chars().scan(0,|size,c|{*size+=c.len_utf8();(*size<=max).then_some(c)}));
-                    },
+                    Some(Ok(Event::Paste(content))) if app.menu.is_none()=>app.insert(&plain(&content)),
                     Some(Err(error))=>return Err(error),
                     None=>break,
                     _=>{},

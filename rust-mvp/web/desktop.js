@@ -60,14 +60,16 @@ function startDesktop() {
   configure.type = 'button';
   configure.className = 'secondary';
   configure.onclick = async () => {
-    config.hidden = false;
+    configure.disabled = true;
     accept.hidden = true;
     try {
       const data = await api('/desktop/update-config');
       endpoint.value = data?.endpoint ?? '';
       key.value = data?.public_key ?? '';
+      config.hidden = false;
       endpoint.focus();
     } catch (error) { status.textContent = error.message; }
+    finally { configure.disabled = false; }
   };
   config.onsubmit = async event => {
     event.preventDefault();
