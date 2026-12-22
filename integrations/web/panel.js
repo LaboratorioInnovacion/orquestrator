@@ -118,8 +118,10 @@ async function refreshVpsReport(force = false) {
     append('p', (report.stale ? 'Informe desactualizado · ' : '') + report.startedAt);
     for (const [host, entry] of Object.entries(report.hosts)) {
       append('h3', host);
-      if (vpsPatching && entry.policy === 'manual') {
-        box.append(action('Revisar parches de ' + host, () => openPatchPanel(host)));
+      if (vpsPatching) {
+        const manual = entry.policy === 'manual';
+        box.append(action((manual ? 'Revisar parches de ' : 'Historial de parches de ') + host,
+          () => openPatchPanel(host, manual)));
       }
       if (entry.error) { append('p', entry.error); continue; }
       const r = entry.result;
@@ -175,7 +177,20 @@ function closePatchPanel() {
   $('vps-patches').hidden = true;
 }
 
-async function openPatchPanel(host) {
+const patchLabels = {
+  simulating: 'Simulando con APT…',
+  applying: 'Aplicando y verificando las versiones aprobadas…',
+  ready: 'Revisá las versiones antes de aprobar.',
+  empty: 'La simulación no encontró actualizaciones aplicables.',
+  blocked: 'APT requiere cambios adicionales. Revisá este servidor antes de continuar.',
+  changed: 'Los paquetes disponibles cambiaron. Generá otra simulación.',
+  disabled: 'Este VPS tiene deshabilitada la instalación de parches.',
+  applied: 'Versiones aprobadas instaladas y verificadas.',
+  unknown: 'Resultado sin confirmar. Revisá el VPS antes de iniciar otra operación.',
+  failed: 'La simulación falló. Consultá el registro del agente.'
+};
+
+async function openPatchPanel(host, manual) {
   closePatchPanel();
   const revision = patchPanelRevision;
   const box = $('vps-patches');
@@ -198,25 +213,15 @@ async function openPatchPanel(host) {
     } catch (error) {
       if (current()) {
         content.textContent = error.message;
-        content.append(action('Volver a consultar', () => openPatchPanel(host)));
+        content.append(action('Volver a consultar', () => openPatchPanel(host, manual)));
       }
     } finally { busy = false; }
   }
 
   function render(job) {
-    const labels = {
-      simulating: 'Simulando con APT…',
-      applying: 'Aplicando y verificando las versiones aprobadas…',
-      ready: 'Revisá las versiones antes de aprobar.',
-      empty: 'La simulación no encontró actualizaciones aplicables.',
-      blocked: 'APT requiere cambios adicionales. Revisá este servidor antes de continuar.',
-      changed: 'Los paquetes disponibles cambiaron. Generá otra simulación.',
-      disabled: 'Este VPS tiene deshabilitada la instalación de parches.',
-      applied: 'Versiones aprobadas instaladas y verificadas.',
-      unknown: 'Resultado sin confirmar. Revisá el VPS antes de iniciar otra operación.',
-      failed: 'La simulación falló. Consultá el registro del agente.'
-    };
-    content.textContent = job ? labels[job.state] ?? job.state : 'Sin simulación para este servidor.';
+    const expired = job?.state === 'ready' && Date.now() >= job.expiresAt * 1000;
+    content.textContent = expired ? 'La simulación venció. Generá una nueva.'
+      : job ? patchLabels[job.state] ?? job.state : 'Sin simulación para este servidor.';
     if (job?.result?.packages?.length) {
       const list = document.createElement('ul');
       for (const item of job.result.packages) {
@@ -240,11 +245,75 @@ async function openPatchPanel(host) {
       patchTimer = setTimeout(() => void update('/vps/patches/' + job.id), 2000);
       return;
     }
-    if (job?.state === 'ready' && Date.now() < job.expiresAt * 1000) {
+    if (manual && job?.state === 'ready' && !expired) {
       content.append(action('Aprobar e instalar estas versiones', () =>
         update('/vps/patches/' + job.id + '/approve', {fingerprint: job.result.fingerprint})));
     }
-    content.append(action('Simular actualizaciones', () => update('/vps/patches', {host})));
+    if (manual) content.append(action('Simular actualizaciones', () => update('/vps/patches', {host})));
   }
+  const history = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Historial de operaciones';
+  const list = document.createElement('ol');
+  const navigation = document.createElement('div');
+  const description = document.createElement('div');
+  description.setAttribute('aria-live', 'polite');
+  history.append(summary, list, navigation, description);
+  box.append(history);
+  const historyUrl = '/vps/patches/history/' + encodeURIComponent(host);
+  let loadingHistory = false;
+  let selectedReceipt;
+
+  async function showReceipt(id) {
+    selectedReceipt = id;
+    description.textContent = 'Cargando comprobante…';
+    try {
+      const {job} = await api('/vps/patches/' + id);
+      if (!current() || selectedReceipt !== id) return;
+      description.textContent = patchLabels[job.state] ?? job.state;
+      for (const pkg of job.result?.packages ?? []) {
+        const line = document.createElement('div');
+        line.textContent = pkg.package + ' · ' + pkg.installed + ' → ' + pkg.security;
+        description.append(line);
+      }
+      if (job.verification?.rebootRequired) {
+        const line = document.createElement('p');
+        line.textContent = 'El VPS informó un reinicio pendiente.';
+        description.append(line);
+      }
+    } catch (error) {
+      if (current() && selectedReceipt === id) description.textContent = error.message;
+    }
+  }
+
+  async function loadHistory(before) {
+    if (loadingHistory || !current()) return;
+    loadingHistory = true;
+    navigation.textContent = 'Cargando historial…';
+    try {
+      const {history: page} = await api(historyUrl + (before ? '?before=' + before : ''));
+      if (!current()) return;
+      if (!before) list.replaceChildren();
+      for (const job of page.jobs) {
+        const row = document.createElement('li');
+        const date = new Date(job.createdAt * 1000).toLocaleString();
+        const approved = job.approvedAt ? ' · Aprobado ' + new Date(job.approvedAt * 1000).toLocaleString() : '';
+        const finished = job.finishedAt ? ' · Terminó ' + new Date(job.finishedAt * 1000).toLocaleString() : '';
+        row.append(date + ' · ' + (patchLabels[job.state] ?? job.state) + approved + finished + ' ',
+          action('Ver comprobante', () => showReceipt(job.id)));
+        list.append(row);
+      }
+      navigation.replaceChildren(action('Actualizar historial', () => loadHistory()));
+      if (!list.childElementCount) navigation.prepend('Sin operaciones registradas. ');
+      if (page.nextBefore) navigation.append(action('Ver anteriores', () => loadHistory(page.nextBefore)));
+    } catch (error) {
+      if (current()) {
+        navigation.textContent = error.message + ' ';
+        navigation.append(action('Volver a cargar', () => loadHistory(before)));
+      }
+    } finally { loadingHistory = false; }
+  }
+  history.ontoggle = () => { if (history.open) void loadHistory(); };
+
   await update('/vps/patches/recent/' + encodeURIComponent(host));
 }

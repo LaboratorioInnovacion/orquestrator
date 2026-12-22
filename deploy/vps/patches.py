@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Local broker for previews and approvals. The web app reaches only this socket."""
+import heapq
 import json
 import os
 import re
@@ -29,6 +30,7 @@ class Jobs:
             job = json.loads(path.read_text())
             if job['state'] in ('simulating', 'applying'):
                 job['state'] = 'unknown' if job['state'] == 'applying' else 'failed'
+                job['finishedAt'] = time.time()
                 self.save(job)
 
     def receipts(self):
@@ -41,18 +43,36 @@ class Jobs:
     def policy(self):
         return validate(json.loads((ROOT / 'inventory.json').read_text()))
 
+    def history(self, host, before=None, limit=20):
+        if not isinstance(host, str) or host not in self.policy():
+            raise ValueError('Servidor fuera del inventario')
+
+        def key(job):
+            return job['createdAt'], job['id']
+
+        cursor = None
+        if before is not None:
+            previous = self.load(before)
+            if previous['host'] != host:
+                raise ValueError('Cursor de otro servidor')
+            cursor = key(previous)
+        receipts = (json.loads(path.read_text()) for path in self.receipts())
+        jobs = heapq.nlargest(limit + 1, (job for job in receipts
+                             if job['host'] == host and (cursor is None or key(job) < cursor)), key=key)
+        summaries = [{field: job.get(field) for field in
+                      ('id', 'state', 'createdAt', 'approvedAt', 'finishedAt')} for job in jobs[:limit]]
+        return dict(jobs=summaries, nextBefore=jobs[limit - 1]['id'] if len(jobs) > limit else None)
+
     def submit(self, request):
         with self.lock:
             action = request.get('action')
             if action == 'status':
                 return self.load(request.get('id'))
+            if action == 'history':
+                return self.history(request.get('host'), request.get('before'))
             if action == 'recent':
-                host = request.get('host')
-                if host not in self.policy():
-                    raise ValueError('Servidor fuera del inventario')
-                jobs = (json.loads(path.read_text()) for path in self.receipts())
-                return max((job for job in jobs if job['host'] == host),
-                           key=lambda item: item['createdAt'], default=None)
+                page = self.history(request.get('host'), limit=1)
+                return self.load(page['jobs'][0]['id']) if page['jobs'] else None
             if self.active is not None:
                 raise ValueError('Hay otra operación de parches en curso')
             if action == 'preview':
@@ -66,9 +86,14 @@ class Jobs:
                     raise ValueError('El servidor requiere política manual')
                 if job['state'] != 'ready' or time.time() >= job['expiresAt']:
                     raise ValueError('La simulación ya se usó, venció o no es aplicable')
+                latest = self.history(job['host'], limit=1)['jobs'][0]
+                if latest['id'] != job['id']:
+                    raise ValueError('Hay una simulación más reciente para este servidor')
                 if request.get('fingerprint') != job['result']['fingerprint']:
                     raise ValueError('La aprobación no coincide con la simulación')
                 job['state'] = 'applying'
+                job['approvedAt'] = time.time()
+                job.pop('finishedAt', None)
             else:
                 raise ValueError('Operación desconocida')
             self.save(job)
@@ -105,6 +130,7 @@ class Jobs:
             print(f"patch job {job['id']} {action}: {type(error).__name__}", file=sys.stderr, flush=True)
             job['state'] = 'unknown' if apply else 'failed'
         finally:
+            job['finishedAt'] = time.time()
             with self.lock:
                 self.save(job)
                 self.active = None
@@ -120,7 +146,8 @@ class Handler(socketserver.StreamRequestHandler):
             request = json.loads(message)
             if not isinstance(request, dict):
                 raise ValueError('Solicitud inválida')
-            result = dict(job=self.server.jobs.submit(request))
+            data = self.server.jobs.submit(request)
+            result = dict(history=data) if request.get('action') == 'history' else dict(job=data)
         except (TypeError, ValueError) as error:
             result = dict(error=str(error))
         except (OSError, KeyError):

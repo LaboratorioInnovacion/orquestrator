@@ -115,6 +115,7 @@ def maintenance(mode, expected=None):
             command(['/usr/bin/unattended-upgrade'], policy)
             after = inventory(codename)
     return dict(os=release['PRETTY_NAME'], release=codename, mode=mode, before=before, pending=after,
+                manualUpdatesAllowed=(ROOT / 'allow-security-updates').is_file(),
                 rebootRequired=Path('/var/run/reboot-required').exists())
 
 

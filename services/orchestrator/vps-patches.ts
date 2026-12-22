@@ -5,7 +5,14 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const host = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/);
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
-const brokerReply = z.union([z.object({job: z.unknown()}), z.object({error: z.string()})]);
+const history = z.object({
+  jobs: z.array(z.object({
+    id, state: z.string(), createdAt: z.number(),
+    approvedAt: z.number().nullable(), finishedAt: z.number().nullable()
+  })).max(20),
+  nextBefore: id.nullable()
+});
+const brokerReply = z.union([z.object({job: z.unknown()}), z.object({history}), z.object({error: z.string()})]);
 
 function askBroker(path: string, request: object): Promise<z.infer<typeof brokerReply>> {
   return new Promise((resolve, reject) => {
@@ -53,6 +60,12 @@ export function registerVpsPatches(app: FastifyInstance, path: string) {
     const params = z.object({host}).safeParse(req.params);
     if (!params.success) return reply.code(400).send({error: 'Servidor inválido'});
     return request({action: 'recent', host: params.data.host}, reply);
+  });
+  app.get('/api/v1/vps/patches/history/:host', (req, reply) => {
+    const params = z.object({host}).safeParse(req.params);
+    const query = z.object({before: id.optional()}).strict().safeParse(req.query);
+    if (!params.success || !query.success) return reply.code(400).send({error: 'Servidor o página inválidos'});
+    return request({action: 'history', host: params.data.host, before: query.data.before}, reply);
   });
   app.post('/api/v1/vps/patches', (req, reply) => {
     const body = z.object({host}).strict().safeParse(req.body);

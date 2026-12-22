@@ -52,3 +52,21 @@ class PatchJobsTest(unittest.TestCase):
         reopened = patches.Jobs(Path(self.directory.name))
         self.assertEqual(reopened.load(job['id'])['state'], 'unknown')
         execute.assert_not_called()
+
+    @patch.object(patches.Jobs, 'policy', return_value={'local': 'manual', 'other': 'manual'})
+    def test_history_pages_stably_and_does_not_approve_superseded_preview(self, _policy):
+        for index in range(21):
+            self.jobs.save(dict(id=f'{index:032x}', host='local', state='ready',
+                                createdAt=100, expiresAt=time.time()+60,
+                                result={'fingerprint': self.fingerprint}))
+        self.jobs.save(dict(id='b' * 32, host='other', state='applied', createdAt=200))
+        first = self.jobs.submit({'action': 'history', 'host': 'local'})
+        second = self.jobs.submit({'action': 'history', 'host': 'local', 'before': first['nextBefore']})
+        self.assertEqual([job['id'] for job in first['jobs'] + second['jobs']],
+                         [f'{index:032x}' for index in reversed(range(21))])
+        self.assertIsNone(second['nextBefore'])
+        self.assertNotIn('result', first['jobs'][0])
+        with self.assertRaisesRegex(ValueError, 'otro servidor'):
+            self.jobs.submit({'action': 'history', 'host': 'local', 'before': 'b' * 32})
+        with self.assertRaisesRegex(ValueError, 'más reciente'):
+            self.jobs.submit({'action': 'approve', 'id': '0' * 32, 'fingerprint': self.fingerprint})

@@ -36,3 +36,5 @@ El mantenimiento de VPS Ubuntu es una capacidad específica de host, independien
 Engram 3.8.0 guarda como memoria local los pedidos y las respuestas finales de nuevas ejecuciones con entrega. El agente consulta recuerdos recientes del mismo proyecto y los recibe como datos. SQLite conserva el historial operativo completo, incluso si Engram está temporalmente inaccesible.
 
 Los VPS con política manual pueden simular y aprobar versiones de parches desde el panel. El agente comprueba el plan bajo el bloqueo de APT antes de instalar y verifica las versiones resultantes. El historial de operaciones queda en el VPS principal. El flujo APT se probó en un Ubuntu 24.04 aislado.
+
+El historial manual de parches ofrece comprobantes por VPS con paginación, horarios y versiones. `npm run check:vps-pilot` comprueba el informe, la autorización local y la conexión entre el panel y el agente mediante consultas autenticadas.

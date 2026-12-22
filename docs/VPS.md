@@ -94,3 +94,17 @@ La aprobación dura 30 minutos y se consume una vez. El agente vuelve a consulta
 El panel vuelve a consultar la operación hasta recibir su resultado. Podés reabrir la revisión para ver la última operación del servidor. Una operación interrumpida queda **sin confirmar** y requiere revisar el VPS antes de repetirla. Los registros se guardan en `/var/lib/orquestrator-vps-patches` del principal. El informe general se actualiza en la siguiente ronda. El resultado de la instalación muestra la verificación inmediata.
 
 El modo `patch` continúa aplicando actualizaciones según su programación. Elegí `manual` para que la instalación dependa de aprobación. Revisá también cualquier política de actualización administrada fuera del orquestador.
+
+## Historial y comprobación del piloto
+
+El historial del panel muestra las operaciones por VPS, con la fecha de solicitud, aprobación y resultado cuando estén disponibles. Podés abrir un comprobante anterior para consultar sus versiones. Para aplicar un plan, la aprobación debe corresponder a la simulación más reciente del equipo.
+
+Con el panel desplegado y un informe reciente, ejecutá desde el repositorio del VPS principal
+
+```sh
+npm run check:vps-pilot -- local
+```
+
+Reemplazá `local` por el alias de inventario para validar un satélite. El comando lee el token del entorno o de `.env` y usa `http://127.0.0.1:3000` salvo que configures `ORCHESTRATOR_URL`. Comprueba el informe, la política manual, la autorización local registrada y el acceso al historial. Solo hace consultas. Un resultado correcto permite iniciar una simulación desde el panel. Las versiones instaladas se verifican después de una aprobación explícita.
+
+Reinstalá el agente antes de generar el informe del piloto. Las versiones anteriores del agente no registraban la autorización local de parches en el informe.

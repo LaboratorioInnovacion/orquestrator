@@ -16,7 +16,8 @@
     "licenses": "node scripts/check-licenses.mjs",
     "check": "npm run licenses && npm run typecheck && npm test",
     "db:import": "tsx scripts/import-postgres.ts",
-    "test:model": "tsx scripts/smoke-model.ts"
+    "test:model": "tsx scripts/smoke-model.ts",
+    "check:vps-pilot": "node --env-file-if-exists=.env scripts/check-vps-pilot.mjs"
   },
   "dependencies": {
     "fastify": "^5.12.8",
