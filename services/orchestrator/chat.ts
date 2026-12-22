@@ -21,7 +21,7 @@ function requireSession(c: Transaction, sessionId: string) {
   return session;
 }
 
-export function registerChat(app: FastifyInstance, store: Store, model?: ModelProvider, memory?: Engram) {
+export function registerChat(app: FastifyInstance, store: Store, fallback?: ModelProvider, memory?: Engram, selected?: () => Promise<ModelProvider | undefined>) {
   const running = new Set<Promise<unknown>>();
   const closing = new AbortController();
   app.addHook('preClose', async () => {
@@ -32,8 +32,9 @@ export function registerChat(app: FastifyInstance, store: Store, model?: ModelPr
     if (request.url.startsWith('/api/v1/chat/')) reply.header('Cache-Control', 'no-store');
   });
 
+  const currentModel = async () => (await selected?.()) ?? fallback;
   app.get('/api/v1/chat/sessions', async () => ({
-    model: model?.name ?? null,
+    model: (await currentModel())?.name ?? null,
     sessions: (await store.query('SELECT * FROM chat_sessions ORDER BY updated_at DESC, id DESC LIMIT 100')).rows
   }));
   app.post('/api/v1/chat/sessions', async (request, reply) => {
@@ -57,6 +58,7 @@ export function registerChat(app: FastifyInstance, store: Store, model?: ModelPr
   app.post('/api/v1/chat/sessions/:id/turns', async (request, reply) => {
     const {id: sessionId} = sessionParams.parse(request.params);
     const {requestId, prompt} = turnBody.parse(request.body);
+    const model = await currentModel();
     if (!model || closing.signal.aborted) return reply.code(503).send({error: 'Configurá el modelo para enviar mensajes.'});
     const pending = await store.tx(async c => {
       requireSession(c, sessionId);

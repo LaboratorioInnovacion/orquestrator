@@ -12,24 +12,30 @@ const decision = z.strictObject({
 
 export class OpenCodeError extends Error {}
 
+export const openCodeModelId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/;
+
+export function openCodeClient(baseUrl: string, password = '', username = 'opencode', directory?: string) {
+  const url = new URL(baseUrl);
+  if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol) ||
+      (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) {
+    throw new Error('Usá HTTPS o loopback para OPENCODE_BASE_URL. Configurá la autenticación por separado.');
+  }
+  return createOpencodeClient({
+    baseUrl: url.href.replace(/\/$/, ''),
+    directory,
+    headers: password ? {Authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64')} : {},
+    fetch: (input, init) => fetch(input, {...init, redirect:'error'})
+  });
+}
+
 export class OpenCodeProvider implements ModelProvider {
   readonly name: string;
-  private readonly client: ReturnType<typeof createOpencodeClient>;
+  private readonly client: ReturnType<typeof openCodeClient>;
 
   constructor(private modelId: string, baseUrl: string, password = '', username = 'opencode', directory?: string) {
-    const url = new URL(baseUrl);
-    if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol) ||
-        (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) {
-      throw new Error('Usá HTTPS o loopback para OPENCODE_BASE_URL. Configurá la autenticación por separado.');
-    }
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/.test(modelId)) throw new Error('MODEL_NAME debe ser el ID del modelo sin openai/.');
+    if (!openCodeModelId.test(modelId)) throw new Error('MODEL_NAME debe ser el ID del modelo sin openai/.');
     this.name = `opencode/openai/${modelId}`;
-    this.client = createOpencodeClient({
-      baseUrl: url.href.replace(/\/$/, ''),
-      directory,
-      headers: password ? {Authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64')} : {},
-      fetch: (input, init) => fetch(input, {...init, redirect:'error'})
-    });
+    this.client = openCodeClient(baseUrl, password, username, directory);
   }
 
   async complete(messages: ChatMessage[], tools: ToolSpec[], maxTokens: number, signal: AbortSignal) {

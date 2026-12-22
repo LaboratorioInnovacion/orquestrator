@@ -23,3 +23,8 @@
   .chat-sidebar { border-right:0; border-bottom:1px solid #33405c; padding-right:0; }
   .chat-sidebar ul { max-height:180px; overflow:auto; }
 }
+
+#codex-setup { border-top:1px solid #33405c; padding-top:10px; }
+#codex-code-box { background:#1d2a41; padding:12px; margin:8px 0; border-radius:8px; }
+#codex-code { font-family:monospace; font-size:1.3rem; margin-right:14px; }
+#codex-model { max-width:100%; font:inherit; color:inherit; background:#0e1525; border:1px solid #53617c; padding:8px; border-radius:6px; }

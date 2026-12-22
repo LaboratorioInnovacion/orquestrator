@@ -24,6 +24,21 @@
       <div class="chat-header">
         <h2 id="chat-title">Seleccioná o creá una conversación</h2>
         <p id="chat-model"></p>
+        <div id="codex-setup" hidden>
+          <button id="codex-link" type="button">Vincular Codex</button>
+          <button id="codex-refresh" type="button">Actualizar modelos</button>
+          <div id="codex-code-box" hidden>
+            <p>Ingresá este código en la página oficial de OpenAI:</p>
+            <strong id="codex-code"></strong>
+            <a id="codex-open" target="_blank" rel="noopener noreferrer">Abrir OpenAI</a>
+          </div>
+          <p id="codex-status" role="status"></p>
+          <form id="codex-select" hidden>
+            <label for="codex-model">Modelo para el chat</label>
+            <select id="codex-model" name="modelId" required></select>
+            <button id="codex-use" type="submit">Usar modelo</button>
+          </form>
+        </div>
         <details id="chat-setup" hidden>
           <summary>Cómo vincular Codex</summary>
           <p>Autorizá OpenCode con tu cuenta de ChatGPT en el servidor. Después seleccioná el modelo y reiniciá el orquestador.</p>

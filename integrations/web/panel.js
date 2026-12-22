@@ -409,6 +409,7 @@ function selectWorkspace(chatOpen) {
 
 function resetChat() {
   selectWorkspace(false);
+  stopCodexPolling();
   chatView++;
   chatSession = undefined;
   chatModel = undefined;
@@ -431,7 +432,7 @@ async function loadChats() {
   if (!sessionToken || sessionToken !== token) return;
   chatModel = response.model;
   $('chat-model').textContent = chatModel ? `Modelo configurado: ${chatModel}` : 'Configurá un modelo para enviar mensajes.';
-  $('chat-setup').hidden = !!chatModel && !chatModel.startsWith('opencode/');
+  $('chat-setup').hidden = !!features.codexLink || (!!chatModel && !chatModel.startsWith('opencode/'));
   $('chat-sessions').replaceChildren(...response.sessions.map(session => {
     const item = document.createElement('li');
     item.dataset.id = session.id;
@@ -503,9 +504,11 @@ async function readChat(view, older = false) {
 
 $('show-chat').onclick = () => {
   selectWorkspace(true);
+  $('codex-setup').hidden = !features.codexLink;
+  if (features.codexLink) void refreshCodex(token);
   void loadChats().catch(error => status(error.message));
 };
-$('show-projects').onclick = () => selectWorkspace(false);
+$('show-projects').onclick = () => { stopCodexPolling(); selectWorkspace(false); };
 $('chat-older').onclick = () => {
   $('chat-older').disabled = true;
   void readChat(chatView, true).catch(error => chatNotice(error.message))
@@ -554,4 +557,101 @@ $('chat-compose').onsubmit = async event => {
   if (view !== chatView) return;
   renderChat();
   chatNotice(errorMessage);
+};
+
+let codexTimer;
+
+function stopCodexPolling() {
+  clearTimeout(codexTimer);
+  $('codex-code').textContent = '';
+  $('codex-open').removeAttribute('href');
+  $('codex-code-box').hidden = true;
+}
+
+function codexIsOpen(sessionToken) {
+  return !!sessionToken && sessionToken === token && !$('chat-page').hidden;
+}
+
+function showCodexLink(link, sessionToken) {
+  stopCodexPolling();
+  const busy = ['starting', 'waiting'].includes(link.state);
+  $('codex-link').disabled = busy;
+  if (link.state === 'waiting') {
+    $('codex-code').textContent = link.code;
+    $('codex-open').href = link.url;
+    $('codex-code-box').hidden = false;
+  }
+  if (busy) {
+    $('codex-status').textContent = link.state === 'starting' ? 'Solicitando el código…' : 'Esperando que autorices en OpenAI…';
+    codexTimer = setTimeout(async () => {
+      try {
+        const response = await api('/chat/codex/device');
+        if (!codexIsOpen(sessionToken)) return;
+        if (response.link.state === 'authorized') await refreshCodex(sessionToken);
+        else showCodexLink(response.link, sessionToken);
+      } catch (error) {
+        if (codexIsOpen(sessionToken)) {
+          $('codex-status').textContent = error.message;
+          $('codex-link').disabled = false;
+        }
+      }
+    }, 2000);
+  } else if (link.state === 'failed') {
+    $('codex-status').textContent = link.message;
+  }
+}
+
+async function refreshCodex(sessionToken) {
+  try {
+    const state = await api('/chat/codex');
+    if (!codexIsOpen(sessionToken)) return;
+    const select = $('codex-model');
+    const existing = state.selected ?? (chatModel?.startsWith('opencode/openai/') ? chatModel.split('/').at(-1) : null);
+    const placeholder = new Option('Elegí un modelo', '', true, true);
+    placeholder.disabled = true;
+    select.replaceChildren(placeholder, ...state.models.map(model => new Option(model.name + ' · ' + model.id, model.id)));
+    if (state.models.some(model => model.id === existing)) select.value = existing;
+    $('codex-select').hidden = !state.models.length;
+    $('codex-link').textContent = state.connected ? 'Vincular otra cuenta de Codex' : 'Vincular Codex';
+    $('codex-status').textContent = state.connected ? 'OpenCode tiene acceso a OpenAI.'
+      : state.link.state === 'authorized' ? 'Autorización completada. Actualizá los modelos si aún no aparecen.'
+      : 'Vinculá tu cuenta para listar los modelos.';
+    showCodexLink(state.link, sessionToken);
+  } catch (error) {
+    if (codexIsOpen(sessionToken)) {
+      $('codex-status').textContent = error.message;
+      $('codex-link').disabled = false;
+    }
+  }
+}
+
+$('codex-refresh').onclick = () => void refreshCodex(token);
+$('codex-link').onclick = async () => {
+  const sessionToken = token;
+  $('codex-link').disabled = true;
+  $('codex-status').textContent = 'Solicitando el código…';
+  try {
+    const {link} = await api('/chat/codex/device', {});
+    if (codexIsOpen(sessionToken)) showCodexLink(link, sessionToken);
+  } catch (error) {
+    if (codexIsOpen(sessionToken)) {
+      $('codex-status').textContent = error.message;
+      $('codex-link').disabled = false;
+    }
+  }
+};
+$('codex-select').onsubmit = async event => {
+  event.preventDefault();
+  const sessionToken = token;
+  $('codex-use').disabled = true;
+  try {
+    const {model} = await api('/chat/codex/model', {modelId: $('codex-model').value});
+    if (!codexIsOpen(sessionToken)) return;
+    chatModel = model;
+    $('chat-model').textContent = `Modelo configurado: ${model}`;
+    $('codex-status').textContent = 'Modelo guardado para el chat.';
+    renderChat();
+  } catch (error) {
+    if (codexIsOpen(sessionToken)) $('codex-status').textContent = error.message;
+  } finally { $('codex-use').disabled = false; }
 };

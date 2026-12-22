@@ -6,6 +6,7 @@ import { registerWebhook } from './webhook.ts';
 import { Store } from '../../packages/database/store.ts';
 import { registerRoutes } from './routes.ts';
 import { registerChat } from './chat.ts';
+import { registerCodex } from './codex.ts';
 import type { ModelProvider } from '../runtime/model.ts';
 import type { Engram } from '../runtime/engram.ts';
 import { readFile } from 'node:fs/promises';
@@ -21,6 +22,7 @@ type AppOptions = {
   webhookSecret?: string;
   demo?: boolean;
   chatModel?: ModelProvider;
+  codexOptions?: Parameters<typeof registerCodex>[2];
   chatMemory?: Engram;
   vpsReportDir?: string;
   vpsPatchSocket?: string;
@@ -28,7 +30,7 @@ type AppOptions = {
 
 export function buildApp({
   token, logger = false, store, runtimeEnabled = false, conversationMemory = false,
-  automaticFallback = false, webhookSecret, demo = false, chatModel, chatMemory,
+  automaticFallback = false, webhookSecret, demo = false, chatModel, chatMemory, codexOptions,
   vpsReportDir = process.env.VPS_REPORT_DIR, vpsPatchSocket = process.env.VPS_PATCH_SOCKET
 }: AppOptions) {
   if (token.length < 32 || token.trim() !== token) throw new Error('ORCHESTRATOR_TOKEN requiere al menos 32 caracteres sin espacios exteriores.');
@@ -57,7 +59,7 @@ export function buildApp({
   });
   app.get('/api/v1/capabilities', async () => ({
     engine: 'orquestrator-native', demo, planValidation: true, persistence: !!store, dispatch: !!store && runtimeEnabled,
-    features: { chatSessions: !!store, vpsPatches: !!vpsPatchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
+    features: { codexLink: !!store && !!codexOptions, chatSessions: !!store, vpsPatches: !!vpsPatchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
       vpsReport: !!vpsReportDir, remoteNodes: false, acp: false, multimedia: false, automaticFallback },
@@ -71,7 +73,8 @@ export function buildApp({
   }
   if (store) {
     registerRoutes(app, store);
-    registerChat(app, store, chatModel, chatMemory);
+    const selected = codexOptions && registerCodex(app, store, codexOptions);
+    registerChat(app, store, chatModel, chatMemory, selected);
     if (webhookSecret) registerWebhook(app, store, webhookSecret);
   }
   app.post('/api/v1/plans/validate', async (request, reply) => {

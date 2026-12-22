@@ -68,7 +68,7 @@ export class Store {
   }
 
   async migrate() {
-    const migrations = ['001-initial.sql', '002-chat.sql'];
+    const migrations = ['001-initial.sql', '002-chat.sql', '003-chat-settings.sql'];
     const scripts = await Promise.all(migrations.map(file =>
       readFile(new URL(file, import.meta.url), 'utf8')));
     await this.tx(async c => {
