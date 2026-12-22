@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Orquestrator</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top"><strong>Orquestrator</strong><span id="provider-label"></span><button type="button" id="logout" hidden>Cerrar sesión</button></header>
+  <main>
+    <section id="login" class="login">
+      <h1>Chat de Orquestrator</h1>
+      <p>Usá el token que aparece en la ventana del daemon.</p>
+      <form id="login-form"><label for="token">Token del panel</label><input id="token" type="password" required autocomplete="off"><button>Entrar</button></form>
+    </section>
+    <p id="notice" role="status"></p>
+    <div id="workspace" class="workspace" hidden>
+      <aside>
+        <h2>Conversaciones</h2>
+        <form id="create"><label for="title">Nombre</label><div class="new"><input id="title" required maxlength="120"><button>Nuevo chat</button></div></form>
+        <ul id="sessions" aria-label="Conversaciones guardadas"></ul>
+      </aside>
+      <section class="chat">
+        <details id="codex">
+          <summary>Conexión con Codex</summary>
+          <div class="actions">
+            <button id="link" type="button">Vincular Codex</button>
+            <button id="refresh" type="button" class="secondary">Actualizar modelos</button>
+          </div>
+          <div id="challenge" class="challenge" hidden><p>Ingresá este código en la página oficial de OpenAI.</p><strong id="code"></strong>
+            <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Abrir OpenAI</a></div>
+          <p id="device-status" role="status"></p>
+          <form id="model-form" hidden><label for="model">Modelo para el chat</label><div class="actions"><select id="model" required></select><button>Usar modelo</button></div></form>
+        </details>
+        <h1 id="session-title">Elegí una conversación</h1>
+        <div id="thread" hidden>
+          <div id="messages" role="log" aria-label="Mensajes"></div>
+          <form id="compose"><label for="prompt">Tu mensaje</label><textarea id="prompt" rows="3" maxlength="12000" required></textarea>
+            <div class="actions"><button id="send">Enviar</button><button id="cancel" class="secondary" type="button" hidden>Cancelar ejecución</button></div>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

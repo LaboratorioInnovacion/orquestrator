@@ -1,0 +1,50 @@
+name: MVP Rust
+on:
+  push:
+    branches: [rust-prototype]
+    paths: ['rust-mvp/**', '.github/workflows/rust-mvp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundle: linux-x64
+            opencode: opencode-linux-x64-baseline
+            suffix: ''
+          - os: windows-latest
+            bundle: windows-x64
+            opencode: opencode-windows-x64-baseline
+            suffix: .exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust-mvp
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable test --locked
+      - run: cargo +stable build --locked --release
+      - name: Armar paquete portátil
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+          PACKAGE: ${{ matrix.opencode }}
+        run: |
+          mkdir bundle
+          cp "target/release/orquestrator-rust$SUFFIX" bundle/
+          npm pack "$PACKAGE@1.19.6" --pack-destination bundle
+          tar -xzf "bundle/$PACKAGE-1.19.6.tgz" -C bundle "package/bin/opencode$SUFFIX"
+          mv "bundle/package/bin/opencode$SUFFIX" bundle/
+          rmdir bundle/package/bin bundle/package
+          rm "bundle/$PACKAGE-1.19.6.tgz"
+          cp README.md bundle/LEEME.md
+          if [ -n "$SUFFIX" ]; then cp Probar-demo.cmd bundle/; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orquestrator-rust-${{ matrix.bundle }}
+          path: rust-mvp/bundle

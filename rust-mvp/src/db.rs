@@ -1,0 +1,207 @@
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use std::{path::Path, sync::Mutex};
+use uuid::Uuid;
+
+pub type Result<T> = rusqlite::Result<T>;
+
+#[derive(Serialize)]
+pub struct Session {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Serialize)]
+pub struct Run {
+    pub id: String,
+    pub session: String,
+    pub state: String,
+    pub prompt: String,
+    pub answer: String,
+    pub error: Option<String>,
+    pub model: String,
+}
+
+#[derive(Serialize)]
+pub struct Event {
+    pub seq: i64,
+    pub kind: String,
+    pub text: String,
+}
+
+pub struct Db(Mutex<Connection>);
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let connection = Connection::open(path)?;
+        connection.execute_batch("
+            PRAGMA journal_mode=WAL;
+            PRAGMA foreign_keys=ON;
+            PRAGMA busy_timeout=3000;
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS runs (
+                id TEXT PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions(id),
+                prompt TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL CHECK(state IN ('running','completed','cancelled','failed','interrupted')),
+                error TEXT, model TEXT NOT NULL
+            ) STRICT;
+            CREATE UNIQUE INDEX IF NOT EXISTS run_in_progress ON runs(session) WHERE state='running';
+            CREATE TABLE IF NOT EXISTS events (
+                seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), kind TEXT NOT NULL, text TEXT NOT NULL
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS run_events ON events(run,seq);
+            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+            BEGIN;
+            INSERT INTO events(run,kind,text)
+                SELECT id,'interrupted','El daemon se reinició. Podés volver a enviar el mensaje.' FROM runs WHERE state='running';
+            UPDATE runs SET state='interrupted',error='El daemon se reinició. Podés volver a enviar el mensaje.' WHERE state='running';
+            COMMIT;
+        ")?;
+        Ok(Self(Mutex::new(connection)))
+    }
+
+    pub fn list(&self) -> Result<Vec<Session>> {
+        let conn = self.0.lock().unwrap();
+        conn.prepare("SELECT id,title FROM sessions ORDER BY rowid DESC LIMIT 250")?
+            .query_map([], |row| {
+                Ok(Session {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                })
+            })?
+            .collect()
+    }
+
+    pub fn create(&self, title: String) -> Result<Session> {
+        let id = Uuid::new_v4().to_string();
+        self.0
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO sessions VALUES(?1,?2)", params![id, title])?;
+        Ok(Session { id, title })
+    }
+
+    pub fn exists(&self, session: &str) -> Result<bool> {
+        self.0.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)",
+            [session],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn history(&self, session: &str) -> Result<Vec<Run>> {
+        let conn = self.0.lock().unwrap();
+        let mut runs: Vec<Run> = conn.prepare(
+            "SELECT id,session,state,prompt,answer,error,model FROM runs WHERE session=?1 ORDER BY rowid DESC LIMIT 100"
+        )?.query_map([session], run_row)?.collect::<Result<_>>()?;
+        runs.reverse();
+        Ok(runs)
+    }
+
+    pub fn run(&self, id: &str) -> Result<Option<Run>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id,session,state,prompt,answer,error,model FROM runs WHERE id=?1",
+                [id],
+                run_row,
+            )
+            .optional()
+    }
+
+    pub fn start(&self, id: &str, session: &str, prompt: &str, model: &str) -> Result<()> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO runs(id,session,state,prompt,model) VALUES(?1,?2,'running',?3,?4)",
+            params![id, session, prompt, model],
+        )?;
+        tx.execute(
+            "INSERT INTO events(run,kind,text) VALUES(?1,'running','')",
+            [id],
+        )?;
+        tx.commit()
+    }
+
+    pub fn delta(&self, id: &str, text: &str) -> Result<()> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let active = tx.execute(
+            "UPDATE runs SET answer=answer||?2 WHERE id=?1 AND state='running'",
+            params![id, text],
+        )?;
+        if active > 0 {
+            tx.execute(
+                "INSERT INTO events(run,kind,text) VALUES(?1,'delta',?2)",
+                params![id, text],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn finish(&self, id: &str, state: &str, text: Option<&str>) -> Result<()> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE runs SET state=?2,
+            answer=CASE WHEN ?2='completed' THEN COALESCE(?3,answer) ELSE answer END,
+            error=CASE WHEN ?2='completed' THEN NULL ELSE ?3 END
+            WHERE id=?1 AND state='running'",
+            params![id, state, text],
+        )?;
+        if changed > 0 {
+            tx.execute(
+                "INSERT INTO events(run,kind,text) VALUES(?1,?2,?3)",
+                params![id, state, text.unwrap_or("")],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn events(&self, run: &str, after: i64) -> Result<Vec<Event>> {
+        let conn = self.0.lock().unwrap();
+        conn.prepare(
+            "SELECT seq,kind,text FROM events WHERE run=?1 AND seq>?2 ORDER BY seq LIMIT 128",
+        )?
+        .query_map(params![run, after], |row| {
+            Ok(Event {
+                seq: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn model(&self) -> Result<Option<String>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row("SELECT value FROM settings WHERE key='model'", [], |row| {
+                row.get(0)
+            })
+            .optional()
+    }
+
+    pub fn select(&self, model: &str) -> Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO settings VALUES('model',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [model]
+        )?;
+        Ok(())
+    }
+}
+
+fn run_row(row: &rusqlite::Row<'_>) -> Result<Run> {
+    Ok(Run {
+        id: row.get(0)?,
+        session: row.get(1)?,
+        state: row.get(2)?,
+        prompt: row.get(3)?,
+        answer: row.get(4)?,
+        error: row.get(5)?,
+        model: row.get(6)?,
+    })
+}

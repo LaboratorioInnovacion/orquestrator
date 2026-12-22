@@ -1,0 +1,659 @@
+mod db;
+mod opencode;
+
+use axum::{
+    Json, Router,
+    extract::{Path as RoutePath, Query, Request, State},
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{
+        Html, IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
+    },
+    routing::{get, post},
+};
+use clap::Parser;
+use db::Db;
+use opencode::OpenCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use subtle::ConstantTimeEq;
+use tokio::{
+    net::TcpListener,
+    process::{Child, Command},
+    time,
+};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(about = "Orquestrator Rust: chat y ejecuciones locales")]
+struct Args {
+    #[arg(long)]
+    demo: bool,
+    #[arg(long, default_value_t = 3300)]
+    port: u16,
+    #[arg(long)]
+    data: Option<PathBuf>,
+    #[arg(long, env = "ORQUESTOR_OPENCODE_URL", conflicts_with = "opencode_bin")]
+    opencode_url: Option<String>,
+    #[arg(long)]
+    opencode_bin: Option<PathBuf>,
+    #[arg(long)]
+    no_browser: bool,
+}
+
+#[derive(Clone)]
+enum Provider {
+    Demo,
+    Codex(OpenCode),
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Link {
+    Idle,
+    Starting,
+    Waiting { url: &'static str, code: String },
+    Authorized,
+    Failed { message: &'static str },
+}
+
+impl Link {
+    fn pending(&self) -> bool {
+        matches!(self, Self::Starting | Self::Waiting { .. })
+    }
+}
+
+struct Control {
+    active: HashMap<String, CancellationToken>,
+    link: Link,
+}
+
+struct App {
+    db: Db,
+    provider: Provider,
+    owner: String,
+    control: Mutex<Control>,
+    shutdown: CancellationToken,
+}
+
+#[derive(Debug)]
+struct ApiError(StatusCode, &'static str);
+type Api<T> = Result<T, ApiError>;
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(error: rusqlite::Error) -> Self {
+        eprintln!("SQLite: {error}");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "No se pudo acceder al historial local.",
+        )
+    }
+}
+
+fn bad(message: &'static str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, message)
+}
+fn missing() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "No se encontró el recurso.")
+}
+fn conflict(message: &'static str) -> ApiError {
+    ApiError(StatusCode::CONFLICT, message)
+}
+fn unavailable(message: &'static str) -> ApiError {
+    ApiError(StatusCode::BAD_GATEWAY, message)
+}
+
+async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let provided = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    let mut response = if bool::from(provided.as_bytes().ct_eq(app.owner.as_bytes())) {
+        next.run(req).await
+    } else {
+        ApiError(StatusCode::UNAUTHORIZED, "Ingresá el token del panel.").into_response()
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn settings(State(app): State<Arc<App>>) -> Api<Json<Value>> {
+    let selected = app.db.model()?;
+    let link = app.control.lock().unwrap().link.clone();
+    match &app.provider {
+        Provider::Demo => Ok(Json(
+            json!({"demo":true,"selected":"demo","models":[],"link":link}),
+        )),
+        Provider::Codex(client) => {
+            let result = client.models().await;
+            let (connected, models, diagnostic) = match result {
+                Ok((connected, models)) => (connected, models, None),
+                Err(message) => (false, vec![], Some(message)),
+            };
+            Ok(Json(
+                json!({"demo":false,"selected":selected,"connected":connected,"models":models,"link":link,"diagnostic":diagnostic}),
+            ))
+        }
+    }
+}
+
+async fn link_status(State(app): State<Arc<App>>) -> Json<Link> {
+    Json(app.control.lock().unwrap().link.clone())
+}
+
+async fn start_link(State(app): State<Arc<App>>) -> Api<Json<Link>> {
+    let Provider::Codex(client) = &app.provider else {
+        return Err(bad("Codex está deshabilitado en la demo."));
+    };
+    {
+        let mut control = app.control.lock().unwrap();
+        if control.link.pending() {
+            return Ok(Json(control.link.clone()));
+        }
+        if !control.active.is_empty() {
+            return Err(conflict(
+                "Esperá a que terminen las ejecuciones antes de vincular Codex.",
+            ));
+        }
+        control.link = Link::Starting;
+    }
+    let client = client.clone();
+    tokio::spawn(async move {
+        let result = tokio::select! {
+            _ = app.shutdown.cancelled() => return,
+            result = async {
+                let (method, code) = client.device_code().await?;
+                app.control.lock().unwrap().link = Link::Waiting {url: opencode::DEVICE_URL, code};
+                client.authorize(method).await
+            } => result,
+        };
+        app.control.lock().unwrap().link = match result {
+            Ok(()) => Link::Authorized,
+            Err(message) => Link::Failed { message },
+        };
+    });
+    Ok(Json(Link::Starting))
+}
+
+#[derive(Deserialize)]
+struct Selection {
+    model: String,
+}
+
+async fn select_model(
+    State(app): State<Arc<App>>,
+    Json(body): Json<Selection>,
+) -> Api<Json<Value>> {
+    let Provider::Codex(client) = &app.provider else {
+        return Err(bad("La demo usa un modelo simulado."));
+    };
+    let (_, catalog) = client.models().await.map_err(unavailable)?;
+    if !catalog.iter().any(|entry| entry.id == body.model) {
+        return Err(bad("Elegí un modelo del catálogo conectado."));
+    }
+    app.db.select(&body.model)?;
+    Ok(Json(json!({"selected":body.model})))
+}
+
+async fn sessions(State(app): State<Arc<App>>) -> Api<Json<Vec<db::Session>>> {
+    Ok(Json(app.db.list()?))
+}
+
+#[derive(Deserialize)]
+struct NewSession {
+    title: String,
+}
+
+async fn create(
+    State(app): State<Arc<App>>,
+    Json(body): Json<NewSession>,
+) -> Api<Json<db::Session>> {
+    let title = body.title.trim();
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err(bad("Escribí un nombre de hasta 120 caracteres."));
+    }
+    Ok(Json(app.db.create(title.to_owned())?))
+}
+
+async fn history(
+    State(app): State<Arc<App>>,
+    RoutePath(session): RoutePath<String>,
+) -> Api<Json<Vec<db::Run>>> {
+    if !app.db.exists(&session)? {
+        return Err(missing());
+    }
+    Ok(Json(app.db.history(&session)?))
+}
+
+#[derive(Deserialize)]
+struct Prompt {
+    prompt: String,
+}
+
+async fn start_run(
+    State(app): State<Arc<App>>,
+    RoutePath(session): RoutePath<String>,
+    Json(body): Json<Prompt>,
+) -> Api<Json<Value>> {
+    let prompt = body.prompt.trim();
+    if prompt.is_empty() || prompt.len() > 12_000 {
+        return Err(bad("Escribí un mensaje de hasta 12.000 bytes."));
+    }
+    if !app.db.exists(&session)? {
+        return Err(missing());
+    }
+    let model = match app.provider {
+        Provider::Demo => "demo".to_owned(),
+        Provider::Codex(_) => app
+            .db
+            .model()?
+            .ok_or_else(|| bad("Primero vinculá Codex y elegí un modelo."))?,
+    };
+    let id = Uuid::new_v4().to_string();
+    let cancellation = app.shutdown.child_token();
+    let past = app.db.history(&session)?;
+    {
+        let mut control = app.control.lock().unwrap();
+        if control.link.pending() {
+            return Err(conflict("Terminá la vinculación antes de enviar mensajes."));
+        }
+        if control.active.len() >= 4 {
+            return Err(conflict("Ya hay cuatro ejecuciones en curso."));
+        }
+        if let Err(error) = app.db.start(&id, &session, prompt, &model) {
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+                return Err(conflict(
+                    "Ya hay una respuesta en curso en esta conversación.",
+                ));
+            }
+            return Err(error.into());
+        }
+        control.active.insert(id.clone(), cancellation.clone());
+    }
+    tokio::spawn(run(
+        app,
+        id.clone(),
+        model,
+        prompt.to_owned(),
+        past,
+        cancellation,
+    ));
+    Ok(Json(json!({"run":id})))
+}
+
+async fn run(
+    app: Arc<App>,
+    id: String,
+    model: String,
+    prompt: String,
+    past: Vec<db::Run>,
+    cancellation: CancellationToken,
+) {
+    let result = match &app.provider {
+        Provider::Demo => {
+            let chunks = [
+                "Este es un chat de demostración. ",
+                "Tu mensaje fue: ",
+                &prompt,
+            ];
+            let mut output = String::new();
+            for chunk in chunks {
+                tokio::select! {
+                    _ = cancellation.cancelled() => break,
+                    _ = time::sleep(Duration::from_millis(280)) => {}
+                }
+                if app.db.delta(&id, chunk).is_err() {
+                    break;
+                }
+                output.push_str(chunk);
+            }
+            Ok(output)
+        }
+        Provider::Codex(client) => {
+            let mut used = prompt.len();
+            let mut memory = Vec::new();
+            for turn in past
+                .iter()
+                .rev()
+                .filter(|turn| turn.state == "completed")
+                .take(8)
+            {
+                used += turn.prompt.len() + turn.answer.len();
+                if used > 30_000 {
+                    break;
+                }
+                memory.push((turn.prompt.as_str(), turn.answer.as_str()));
+            }
+            let mut messages = Vec::new();
+            for (user, assistant) in memory.into_iter().rev() {
+                messages.push(json!({"role":"user","content":user}));
+                messages.push(json!({"role":"assistant","content":assistant}));
+            }
+            messages.push(json!({"role":"user","content":prompt}));
+            client
+                .complete(&model, &messages, cancellation.clone(), |part| {
+                    app.db.delta(&id, part).is_ok()
+                })
+                .await
+        }
+    };
+    let mut control = app.control.lock().unwrap();
+    let final_state = if cancellation.is_cancelled() {
+        app.db
+            .finish(&id, "cancelled", Some("Ejecución cancelada."))
+    } else {
+        match result {
+            Ok(text) if !text.is_empty() => app.db.finish(&id, "completed", Some(&text)),
+            Ok(_) => app
+                .db
+                .finish(&id, "failed", Some("No se pudo generar una respuesta.")),
+            Err(message) => app.db.finish(&id, "failed", Some(message)),
+        }
+    };
+    if let Err(error) = final_state {
+        eprintln!("No se pudo cerrar la ejecución: {error}");
+    }
+    control.active.remove(&id);
+}
+
+async fn cancel(State(app): State<Arc<App>>, RoutePath(id): RoutePath<String>) -> Api<Json<Value>> {
+    let control = app.control.lock().unwrap();
+    let run = app.db.run(&id)?.ok_or_else(missing)?;
+    if let Some(active) = control.active.get(&id) {
+        active.cancel();
+    }
+    Ok(Json(json!({"state":run.state})))
+}
+
+#[derive(Deserialize)]
+struct Cursor {
+    #[serde(default)]
+    after: i64,
+}
+
+async fn events(
+    State(app): State<Arc<App>>,
+    RoutePath(id): RoutePath<String>,
+    Query(cursor): Query<Cursor>,
+) -> Api<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>> {
+    app.db.run(&id)?.ok_or_else(missing)?;
+    let stream = async_stream::stream! {
+        let mut after = cursor.after.max(0);
+        loop {
+            let Ok(batch) = app.db.events(&id, after) else {break;};
+            let full = batch.len() == 128;
+            for record in batch {
+                after = record.seq;
+                yield Ok(Event::default().id(after.to_string()).json_data(&record).expect("evento JSON"));
+            }
+            if !full {
+                match app.db.run(&id) {
+                    Ok(Some(run)) if run.state == "running" => {}
+                    _ => {
+                        // A run can finish between the event query and the state query.
+                        if app.db.events(&id, after).is_ok_and(|events| !events.is_empty()) { continue; }
+                        break;
+                    }
+                }
+                tokio::select! {
+                    _ = app.shutdown.cancelled() => break,
+                    _ = time::sleep(Duration::from_millis(150)) => {}
+                }
+            }
+        }
+    };
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+fn router(app: Arc<App>) -> Router {
+    let api = Router::new()
+        .route("/settings", get(settings))
+        .route("/codex/device", get(link_status).post(start_link))
+        .route("/model", post(select_model))
+        .route("/sessions", get(sessions).post(create))
+        .route("/sessions/{id}/runs", get(history).post(start_run))
+        .route("/runs/{id}/events", get(events))
+        .route("/runs/{id}/cancel", post(cancel))
+        .route_layer(middleware::from_fn_with_state(app.clone(), auth));
+    Router::new()
+        .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
+        .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
+        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))
+        .route("/health", get(|| async { Json(json!({"status":"alive"})) }))
+        .nest("/api", api)
+        .layer(middleware::from_fn(async |req: Request, next: Next| {
+            let mut response = next.run(req).await;
+            response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+                "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+            ));
+            response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            response
+        }))
+        .with_state(app)
+}
+
+fn data_path(demo: bool) -> io::Result<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
+    };
+    let mut path = base
+        .ok_or(io::Error::other("Indicá la carpeta local con --data."))?
+        .join("orquestrator-rust");
+    if demo {
+        path.push("demo");
+    }
+    Ok(path)
+}
+
+fn owner_token(data: &Path) -> io::Result<String> {
+    let path = data.join("owner-token");
+    if path.exists() {
+        let token = fs::read_to_string(path)?.trim().to_owned();
+        if token.len() < 32 {
+            return Err(io::Error::other("El token guardado no es válido."));
+        }
+        return Ok(token);
+    }
+    let token = random_token();
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(token.as_bytes())?;
+    Ok(token)
+}
+
+fn random_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+async fn spawn_provider(bin: &Path, data: &Path) -> io::Result<(OpenCode, Child)> {
+    let socket = TcpListener::bind("127.0.0.1:0").await?;
+    let port = socket.local_addr()?.port();
+    drop(socket);
+    let home = data.join("opencode");
+    for folder in ["workspace", "data", "config", "state", "cache"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    let password = random_token();
+    let client = OpenCode::new(&format!("http://127.0.0.1:{port}"), Some(password.clone()))
+        .map_err(io::Error::other)?;
+    let mut child = Command::new(fs::canonicalize(bin)?)
+        .args(["--pure","serve","--hostname","127.0.0.1","--port",&port.to_string()])
+        .current_dir(home.join("workspace"))
+        .env("OPENCODE_SERVER_PASSWORD",password)
+        .env("OPENCODE_SERVER_USERNAME","opencode")
+        .env_remove("OPENAI_API_KEY")
+        .env("XDG_DATA_HOME",home.join("data"))
+        .env("XDG_CONFIG_HOME",home.join("config"))
+        .env("XDG_STATE_HOME",home.join("state"))
+        .env("XDG_CACHE_HOME",home.join("cache"))
+        .env("OPENCODE_CONFIG_CONTENT",r#"{"permission":{"*":"deny"},"share":"disabled","autoupdate":false,"enabled_providers":["openai"]}"#)
+        .stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true).spawn()?;
+    let ready = time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(exit) = child.try_wait()? {
+                return Err(io::Error::other(format!("OpenCode se cerró: {exit}")));
+            }
+            if client.healthy().await {
+                return Ok(());
+            }
+            time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .map_err(|_| io::Error::other("OpenCode no inició a tiempo."))?;
+    ready?;
+    Ok((client, child))
+}
+
+fn browser(url: &str) {
+    let child = if cfg!(windows) {
+        std::process::Command::new("explorer.exe").arg(url).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if let Err(error) = child {
+        eprintln!("Abrí la dirección en el navegador: {error}");
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    if let Err(error) = serve().await {
+        eprintln!("Orquestrator: {error}");
+        std::process::exit(1);
+    }
+}
+
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
+    let data = fs::canonicalize({
+        let directory = match args.data {
+            Some(path) => path,
+            None => data_path(args.demo)?,
+        };
+        fs::create_dir_all(&directory)?;
+        directory
+    })?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data.join("daemon.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .map_err(|_| io::Error::other("Ya hay un daemon usando esta carpeta de datos."))?;
+    let listener = TcpListener::bind(("127.0.0.1", args.port)).await?;
+    let owner = owner_token(&data)?;
+    let db = Db::open(&data.join("chat.sqlite"))?;
+    let mut managed = None;
+    let provider = if args.demo {
+        Provider::Demo
+    } else if let Some(url) = args.opencode_url {
+        Provider::Codex(OpenCode::new(
+            &url,
+            std::env::var("OPENCODE_SERVER_PASSWORD").ok(),
+        )?)
+    } else {
+        let bin = args
+            .opencode_bin
+            .unwrap_or(std::env::current_exe()?.with_file_name(if cfg!(windows) {
+                "opencode.exe"
+            } else {
+                "opencode"
+            }));
+        let (provider, child) = spawn_provider(&bin, &data).await.map_err(|error| {
+            io::Error::other(format!(
+                "No se pudo iniciar OpenCode en {}. Usá --demo para probar sin cuenta. {error}",
+                bin.display()
+            ))
+        })?;
+        managed = Some(child);
+        Provider::Codex(provider)
+    };
+    let app = Arc::new(App {
+        db,
+        provider,
+        owner,
+        control: Mutex::new(Control {
+            active: HashMap::new(),
+            link: Link::Idle,
+        }),
+        shutdown: CancellationToken::new(),
+    });
+    let address = format!("http://{}", listener.local_addr()?);
+    println!(
+        "Panel: {address}\nToken del panel: {}\nDejá esta ventana abierta mientras usás el chat.",
+        app.owner
+    );
+    if !args.no_browser {
+        browser(&address);
+    }
+    let stop = app.shutdown.clone();
+    axum::serve(listener, router(app.clone()))
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            stop.cancel();
+        })
+        .await?;
+    let _ = time::timeout(Duration::from_secs(24), async {
+        while !app.control.lock().unwrap().active.is_empty() {
+            time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    if let Some(mut child) = managed {
+        let _ = child.kill().await;
+    }
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        if let Ok(mut terminate) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = terminate.recv() => {},
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}

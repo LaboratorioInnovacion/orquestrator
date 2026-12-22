@@ -4,6 +4,8 @@
 
 Diseño vigente: [SDD 3.0](SDD.md). El SDD anterior se conserva como referencia histórica. Desarrollo en `main` por decisión del propietario.
 
+> Esta rama contiene el [MVP de Rust](rust-mvp/README.md). El resto de esta guía describe el orquestador TypeScript.
+
 ## Qué funciona
 
 - Coordinador que propone un DAG a partir del objetivo y lo entrega para aceptación.
