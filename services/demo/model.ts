@@ -22,6 +22,9 @@ export const demoModel: ModelProvider = {
     signal.throwIfAborted();
     const used = new Set(messages.flatMap(message => message.tool_calls?.map(call => call.function.name) ?? []));
     const input = messages.find(message => message.role === 'user')?.content ?? '';
+    if (!tools.length) {
+      return {message: {role: 'assistant', content: 'Respuesta de demo: recibí tu mensaje.'}, tokens: 120};
+    }
     const objective = input.split('\nCriterios:')[0];
     const context = input.split('Contexto de dependencias aceptadas y revisiones:\n')[1]?.split('\n')[0];
     const background = context ? JSON.parse(context) : {};

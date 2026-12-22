@@ -18,6 +18,7 @@ Esta matriz distingue implementación local de validación con un modelo real. E
 | Modelos | Chat Completions con herramientas y SDK de OpenCode con acceso de Codex | Contrato HTTP y cambio de modelo ante 429 probados; inferencia con pesos reales pendiente |
 | Automatizaciones | Intervalos, pausa, deduplicación, skip de solapamientos | Sin calendario cron ni múltiples zonas de calendario |
 | Ingreso externo | Webhook HMAC/timestamp y pedido idempotente | Requiere secreto propio; proyecto empieza pausado |
+| Chat web | Conversaciones persistentes en SQLite, memoria por sesión en Engram y modelos configurados | Contexto acotado, chat de texto |
 | Canales | Web y API propia | Telegram/email/etc. no implementados |
 | Archivos | Artefactos de texto aislados, checksum y descarga por ID | Sin archivos binarios, navegador ni multimedia |
 | ACP y dispositivos | Deshabilitados | No implementados |

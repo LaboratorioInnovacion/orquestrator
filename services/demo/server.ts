@@ -43,7 +43,7 @@ try {
   vps = await startDemoVps(directory);
   worker = new Worker(store, demoModel, undefined, memory?.client);
   app = buildApp({token, store, runtimeEnabled: true, conversationMemory: !!memory, demo: true,
-    webhookSecret, vpsReportDir: directory, vpsPatchSocket: vps.socketPath});
+    chatModel: demoModel, chatMemory: memory?.client, webhookSecret, vpsReportDir: directory, vpsPatchSocket: vps.socketPath});
   const automation = await app.inject({method: 'POST', url: `/api/v1/projects/${projectId}/automations`,
     headers: {authorization: `Bearer ${token}`},
     payload: {name: 'Resumen de prueba', timezone: 'UTC', intervalSeconds: 60, plan: scheduledPlan}});

@@ -30,6 +30,12 @@ docker compose -f compose.yaml -f deploy/opencode/compose.opencode.yaml up -d --
 
 El complemento ejecuta OpenCode 1.19.6 con su propio volumen. Solo publica el puerto del panel en el loopback del VPS. Podés combinarlo con los complementos de VPS descritos en [la guía de mantenimiento](VPS.md).
 
+## Abrir el chat web
+
+Abrí el panel e ingresá el token del propietario. Elegí **Chat**, poné nombre a una conversación y enviá un mensaje. La cabecera muestra el modelo configurado. La primera respuesta confirma que la cuenta y el modelo funcionan.
+
+Podés crear varias conversaciones y volver a abrirlas desde la lista. El historial se guarda en SQLite y, si Engram está activo, las conversaciones con respuesta se guardan como recuerdos aislados por chat. El contexto que se envía al modelo tiene un límite de tamaño. La sesión de autenticación sigue en OpenCode. El chat permite consultar al modelo. Las acciones de VPS se gestionan desde **Proyectos y VPS**.
+
 ## Vincular por navegador en un equipo con OpenCode instalado
 
 Usá una instalación de OpenCode 1.19.6 y la misma cuenta del sistema para vincular y servir. Elegí el método **Codex browser (legacy)** o, si tu cuenta lo ofrece, **Sign in with ChatGPT**.

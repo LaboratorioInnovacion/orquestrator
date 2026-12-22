@@ -5,6 +5,9 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { registerWebhook } from './webhook.ts';
 import { Store } from '../../packages/database/store.ts';
 import { registerRoutes } from './routes.ts';
+import { registerChat } from './chat.ts';
+import type { ModelProvider } from '../runtime/model.ts';
+import type { Engram } from '../runtime/engram.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePlan } from '../../packages/contracts/plan.ts';
 
@@ -17,13 +20,15 @@ type AppOptions = {
   automaticFallback?: boolean;
   webhookSecret?: string;
   demo?: boolean;
+  chatModel?: ModelProvider;
+  chatMemory?: Engram;
   vpsReportDir?: string;
   vpsPatchSocket?: string;
 };
 
 export function buildApp({
   token, logger = false, store, runtimeEnabled = false, conversationMemory = false,
-  automaticFallback = false, webhookSecret, demo = false,
+  automaticFallback = false, webhookSecret, demo = false, chatModel, chatMemory,
   vpsReportDir = process.env.VPS_REPORT_DIR, vpsPatchSocket = process.env.VPS_PATCH_SOCKET
 }: AppOptions) {
   if (token.length < 32 || token.trim() !== token) throw new Error('ORCHESTRATOR_TOKEN requiere al menos 32 caracteres sin espacios exteriores.');
@@ -52,7 +57,7 @@ export function buildApp({
   });
   app.get('/api/v1/capabilities', async () => ({
     engine: 'orquestrator-native', demo, planValidation: true, persistence: !!store, dispatch: !!store && runtimeEnabled,
-    features: { vpsPatches: !!vpsPatchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
+    features: { chatSessions: !!store, vpsPatches: !!vpsPatchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
       vpsReport: !!vpsReportDir, remoteNodes: false, acp: false, multimedia: false, automaticFallback },
@@ -64,7 +69,11 @@ export function buildApp({
       .header('X-Content-Type-Options', 'nosniff')
       .send(await readFile(new URL(`../../integrations/web/${file}`, import.meta.url), 'utf8')));
   }
-  if (store) { registerRoutes(app, store); if(webhookSecret) registerWebhook(app,store,webhookSecret); }
+  if (store) {
+    registerRoutes(app, store);
+    registerChat(app, store, chatModel, chatMemory);
+    if (webhookSecret) registerWebhook(app, store, webhookSecret);
+  }
   app.post('/api/v1/plans/validate', async (request, reply) => {
     const result = validatePlan(request.body);
     return reply.code(result.valid ? 200 : 422).send(result);

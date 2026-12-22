@@ -2,7 +2,48 @@
 <header><strong>Orquestrator</strong><span>Motor propio de agentes</span></header><main>
 <section id="auth"><h1>Tu equipo de agentes</h1><p>Gestiona objetivos, planes y entregas desde un solo lugar.</p><form id="login"><label>Token del propietario<input name="token" type="password" required autocomplete="off"></label><button>Conectar</button></form></section>
 <p id="status" role="status" aria-live="polite"></p>
-<div id="workspace" hidden><p id="demo-banner" hidden><strong>Modo demo.</strong> Modelo, servidores, boletines y parches simulados. Los datos se reinician al cerrar la instancia.</p><section id="vps" hidden><h2>Seguridad de los VPS</h2><button id="vps-refresh">Consultar último informe</button><button id="vps-voice" type="button" aria-pressed="false">Activar avisos por voz</button><button id="vps-listen" type="button" disabled>Escuchar aviso</button><p id="vps-notice" role="status"></p><div id="vps-patches" hidden></div><div id="vps-report"></div></section><div class="columns"><section><h2>Proyectos</h2><button id="refresh">Actualizar</button><ul id="projects"></ul><h3>Nuevo objetivo</h3><form id="create"><label>Nombre<input name="name" required maxlength="200"></label><label>Objetivo<textarea name="objective" required></textarea></label><label>Presupuesto de tokens<input name="tokenLimit" type="number" min="1000" value="100000" required></label><button>Crear proyecto pausado</button></form></section>
+<div id="workspace" hidden><p id="demo-banner" hidden><strong>Modo demo.</strong> Modelo, servidores, boletines y parches simulados. Los datos se reinician al cerrar la instancia.</p><nav class="workspace-nav" aria-label="Espacio de trabajo">
+  <button id="show-chat" type="button" aria-pressed="false" hidden>Chat</button>
+  <button id="show-projects" type="button" aria-pressed="true">Proyectos y VPS</button>
+  <button id="logout" type="button">Desconectar</button>
+</nav>
+<section id="chat-page" hidden aria-labelledby="chat-heading">
+  <div class="chat-layout">
+    <aside class="chat-sidebar" aria-label="Conversaciones guardadas">
+      <h2 id="chat-heading">Conversaciones</h2>
+      <form id="chat-create">
+        <label for="chat-title-input">Nombre del chat</label>
+        <div class="chat-create-row">
+          <input id="chat-title-input" name="title" maxlength="120" required>
+          <button id="chat-new" type="submit">Nuevo chat</button>
+        </div>
+      </form>
+      <ul id="chat-sessions"></ul>
+    </aside>
+    <div class="chat-main">
+      <div class="chat-header">
+        <h2 id="chat-title">Seleccioná o creá una conversación</h2>
+        <p id="chat-model"></p>
+        <details id="chat-setup" hidden>
+          <summary>Cómo vincular Codex</summary>
+          <p>Autorizá OpenCode con tu cuenta de ChatGPT en el servidor. Después seleccioná el modelo y reiniciá el orquestador.</p>
+          <a href="https://github.com/LaboratorioInnovacion/orquestrator/blob/main/docs/OPENCODE.md">Guía de vinculación</a>
+        </details>
+      </div>
+      <div id="chat-thread" hidden>
+        <button id="chat-older" type="button" hidden>Ver mensajes anteriores</button>
+        <div id="chat-messages" role="log" aria-label="Mensajes de la conversación" aria-live="polite"></div>
+        <p id="chat-notice" role="status"></p>
+        <form id="chat-compose">
+          <label for="chat-prompt">Tu mensaje</label>
+          <textarea id="chat-prompt" name="prompt" rows="3" maxlength="8000" required></textarea>
+          <button id="chat-send" type="submit">Enviar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+<div id="project-page"><section id="vps" hidden><h2>Seguridad de los VPS</h2><button id="vps-refresh">Consultar último informe</button><button id="vps-voice" type="button" aria-pressed="false">Activar avisos por voz</button><button id="vps-listen" type="button" disabled>Escuchar aviso</button><p id="vps-notice" role="status"></p><div id="vps-patches" hidden></div><div id="vps-report"></div></section><div class="columns"><section><h2>Proyectos</h2><button id="refresh">Actualizar</button><ul id="projects"></ul><h3>Nuevo objetivo</h3><form id="create"><label>Nombre<input name="name" required maxlength="200"></label><label>Objetivo<textarea name="objective" required></textarea></label><label>Presupuesto de tokens<input name="tokenLimit" type="number" min="1000" value="100000" required></label><button>Crear proyecto pausado</button></form></section>
 <section><h2 id="project-name">Selecciona un proyecto</h2><p id="budget"></p><div id="controls" hidden><button id="pause">Pausar</button><button id="resume">Reanudar</button><button id="reload-project">Actualizar estado</button></div><div id="tasks"></div><details id="project-automation" hidden><summary>Automatizaciones</summary><div id="automation-list"></div></details><details id="project-memory" hidden><summary>Memoria y auditoría</summary><div id="memory-list"></div></details><details><summary>Registrar plan JSON</summary><p>El plan debe incluir objective, revision y tasks. Cada tarea declara key, role, dependsOn, deliverable y criteria.</p><form id="plan"><textarea name="definition" rows="12" aria-label="Plan JSON" required></textarea><button>Validar y guardar plan</button></form></details></section></div>
-<section><h2>Actividad reciente</h2><ol id="events"></ol></section><button id="logout">Desconectar</button></div>
+<section><h2>Actividad reciente</h2><ol id="events"></ol></section></div></div>
 </main><script src="/panel.js"></script></body></html>

@@ -9,11 +9,11 @@ function action(label,fn){const button=document.createElement('button');button.t
 async function refresh(){const {projects}=await api('/projects');$('projects').replaceChildren(...projects.map(project=>{const li=document.createElement('li');li.append(action(`${project.name} · ${project.paused?'pausado':'activo'}`,()=>openProject(project.id)));return li;}));}
 async function openProject(id){projectId=id;const snapshot=await api(`/projects/${id}`);$('project-name').textContent=snapshot.project.name;$('budget').textContent=`Tokens: ${snapshot.project.consumed} consumidos · ${snapshot.project.reserved} reservados · límite ${snapshot.project.token_limit}`;$('controls').hidden=false;loadProjectExtras(id);$('tasks').replaceChildren(...snapshot.tasks.map(task=>{const div=document.createElement('div');div.className='task';const title=document.createElement('h3');title.textContent=`${task.key} · ${task.role}`;const state=document.createElement('p');state.className='state';state.textContent=task.status;div.append(title,state,action('Ver intentos y entregas',()=>detail(task.id,div)));if(task.status==='waiting_input')div.append(action('Responder pregunta',async()=>{const detail=await api(`/tasks/${task.id}`);const question=detail.messages.filter(m=>m.type==='question').at(-1)?.content??'Información necesaria';const content=prompt(question);if(!content)return;await api(`/tasks/${task.id}/input`,{version:task.version,content});await openProject(id);}));if(task.status==='reviewing'){div.append(action('Aceptar entrega',async()=>{const evidence=prompt('Evidencia de cumplimiento de los criterios:');if(!evidence)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'accept',evidence});await openProject(id);}),action('Pedir corrección',async()=>{const defect=prompt('Defecto concreto a corregir:');if(!defect)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'reject',evidence:defect,defects:[defect]});await openProject(id);}));}if(!['completed','cancelled'].includes(task.status))div.append(action('Cancelar tarea y descendientes',async()=>{await api(`/tasks/${task.id}/cancel`,{version:task.version});await openProject(id);}));if(['failed','needs_reconciliation','cancelled','blocked'].includes(task.status))div.append(action('Reintentar tras comprobar efectos',async()=>{const evidence=prompt('Describe cómo comprobaste los efectos del intento anterior:');if(!evidence)return;await api(`/tasks/${task.id}/retry`,{version:task.version,reconciled:true,evidence});await openProject(id);}));return div;}));const {events}=await api(`/events?projectId=${id}&cursor=0`);$('events').replaceChildren(...events.map(event=>{const li=document.createElement('li');li.textContent=`${new Date(event.occurred_at).toLocaleString()} · ${event.type} · ${event.task_id??'proyecto'}`;return li;}));}
 async function detail(id,div){div.querySelector('.detail')?.remove();const result=await api(`/tasks/${id}`);const box=document.createElement('div');box.className='detail';for(const artifact of result.artifacts)box.append(action(`Descargar ${artifact.name}`,async()=>{const response=await fetch(`/api/v1/artifacts/${artifact.id}`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('Descarga rechazada');const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=artifact.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));for(const approval of result.approvals.filter(a=>a.status==='pending')){const pre=document.createElement('pre');pre.textContent=JSON.stringify(approval.action,null,2);box.append(pre,...['approved','denied'].map(decision=>action(decision==='approved'?'Aprobar acción exacta':'Denegar',async()=>{await api(`/approvals/${approval.id}/resolve`,{version:approval.version,actionHash:approval.action_hash,decision});await openProject(projectId);})));}const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.attempts.map(({number,status,model,usage,usage_estimated,error})=>({number,status,model,usage,usage_estimated,error})),null,2);box.append(pre);div.append(box);}
-$('login').onsubmit=async event=>{event.preventDefault();token=new FormData(event.target).get('token');try{await refresh();({features,demo}=await api('/capabilities'));$('demo-banner').hidden=!demo;$('vps').hidden=!features.vpsReport;vpsPatching=features.vpsPatches;$('auth').hidden=true;$('workspace').hidden=false;event.target.reset();status('Conectado.');if(!$('vps').hidden)startVpsReports();}catch(error){token='';status(error.message);}};
+$('login').onsubmit=async event=>{event.preventDefault();token=new FormData(event.target).get('token');try{await refresh();({features,demo}=await api('/capabilities'));$('demo-banner').hidden=!demo;$('vps').hidden=!features.vpsReport;vpsPatching=features.vpsPatches;$('auth').hidden=true;$('workspace').hidden=false;event.target.reset();status('Conectado.');if(!$('vps').hidden)startVpsReports();$('show-chat').hidden=!features.chatSessions;}catch(error){token='';status(error.message);}};
 $('create').onsubmit=async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));try{const result=await api('/requests',{...data,tokenLimit:Number(data.tokenLimit),source:'web',externalId:crypto.randomUUID()});await refresh();await openProject(result.projectId);event.target.reset();}catch(error){status(error.message);}};
 $('plan').onsubmit=async event=>{event.preventDefault();try{if(!projectId)throw new Error('Selecciona un proyecto.');await api(`/projects/${projectId}/plans`,JSON.parse(new FormData(event.target).get('definition')));await openProject(projectId);status('Plan guardado.');}catch(error){status(error.message);}};
 for(const cmd of ['pause','resume'])$(''+cmd).onclick=()=>api(`/projects/${projectId}/${cmd}`,{}).then(()=>openProject(projectId)).catch(error=>status(error.message));
-$('refresh').onclick=()=>refresh().catch(error=>status(error.message));$('reload-project').onclick=()=>openProject(projectId).catch(error=>status(error.message));$('logout').onclick=()=>{token='';projectId=null;stopVpsReports();$('automation-list').replaceChildren();$('memory-list').replaceChildren();$('workspace').hidden=true;$('auth').hidden=false;$('projects').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();status('Desconectado.');};
+$('refresh').onclick=()=>refresh().catch(error=>status(error.message));$('reload-project').onclick=()=>openProject(projectId).catch(error=>status(error.message));$('logout').onclick=()=>{token='';projectId=null;resetChat();stopVpsReports();$('automation-list').replaceChildren();$('memory-list').replaceChildren();$('workspace').hidden=true;$('auth').hidden=false;$('projects').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();status('Desconectado.');};
 
 let vpsTimer;
 let vpsVoiceEnabled = false;
@@ -386,4 +386,172 @@ $('project-automation').ontoggle = () => {
 };
 $('project-memory').ontoggle = () => {
   if ($('project-memory').open && projectId) void showMemory(projectId);
+};
+
+let chatSession;
+let chatModel;
+let chatBefore;
+let chatView = 0;
+let chatTimer;
+let chatSending = false;
+let turns = [];
+
+function chatNotice(message) {
+  $('chat-notice').textContent = message;
+}
+
+function selectWorkspace(chatOpen) {
+  $('chat-page').hidden = !chatOpen;
+  $('project-page').hidden = chatOpen;
+  $('show-chat').setAttribute('aria-pressed', String(chatOpen));
+  $('show-projects').setAttribute('aria-pressed', String(!chatOpen));
+}
+
+function resetChat() {
+  selectWorkspace(false);
+  chatView++;
+  chatSession = undefined;
+  chatModel = undefined;
+  chatBefore = null;
+  chatSending = false;
+  turns = [];
+  clearTimeout(chatTimer);
+  chatNotice('');
+  $('chat-title').textContent = 'Seleccioná o creá una conversación';
+  $('chat-sessions').replaceChildren();
+  $('chat-messages').replaceChildren();
+  $('chat-create').reset();
+  $('chat-compose').reset();
+  $('chat-thread').hidden = true;
+}
+
+async function loadChats() {
+  const sessionToken = token;
+  const response = await api('/chat/sessions');
+  if (!sessionToken || sessionToken !== token) return;
+  chatModel = response.model;
+  $('chat-model').textContent = chatModel ? `Modelo configurado: ${chatModel}` : 'Configurá un modelo para enviar mensajes.';
+  $('chat-setup').hidden = !!chatModel && !chatModel.startsWith('opencode/');
+  $('chat-sessions').replaceChildren(...response.sessions.map(session => {
+    const item = document.createElement('li');
+    item.dataset.id = session.id;
+    const button = action(session.title, () => openChat(session.id));
+    if (session.id === chatSession) button.setAttribute('aria-current', 'true');
+    item.append(button);
+    return item;
+  }));
+  if (!chatSession && response.sessions.length) await openChat(response.sessions[0].id);
+}
+
+function renderChat() {
+  const fragments = [];
+  for (const turn of turns) {
+    const entries = [['Vos', turn.prompt]];
+    if (turn.state === 'completed') entries.push(['Asistente', turn.answer]);
+    else if (turn.state === 'failed') entries.push(['Estado', turn.error]);
+    else entries.push(['Asistente', 'Preparando una respuesta…']);
+    for (const [role, content] of entries) {
+      const row = document.createElement('article');
+      row.className = role === 'Vos' ? 'chat-entry chat-owner' : 'chat-entry';
+      const title = document.createElement('strong');
+      title.textContent = role;
+      const body = document.createElement('p');
+      body.textContent = content;
+      row.append(title, body);
+      fragments.push(row);
+    }
+  }
+  if (!fragments.length) {
+    const empty = document.createElement('p');
+    empty.textContent = 'Enviá el primer mensaje para empezar.';
+    fragments.push(empty);
+  }
+  $('chat-messages').replaceChildren(...fragments);
+  $('chat-older').hidden = !chatBefore;
+  $('chat-older').disabled = chatSending;
+  $('chat-send').disabled = !chatModel || chatSending || turns.some(turn => turn.state === 'pending');
+}
+
+async function openChat(id) {
+  const view = ++chatView;
+  clearTimeout(chatTimer);
+  chatSession = id;
+  chatSending = false;
+  $('chat-prompt').value = '';
+  $('chat-thread').hidden = true;
+  for (const button of $('chat-sessions').querySelectorAll('[aria-current]')) button.removeAttribute('aria-current');
+  const index = [...$('chat-sessions').children].find(item => item.dataset.id === id);
+  index?.querySelector('button')?.setAttribute('aria-current', 'true');
+  chatNotice('');
+  await readChat(view);
+}
+
+async function readChat(view, older = false) {
+  const data = await api(`/chat/sessions/${chatSession}${older ? '?before=' + chatBefore : ''}`);
+  if (view !== chatView) return;
+  turns = older ? [...data.turns, ...turns] : data.turns;
+  chatBefore = data.before;
+  $('chat-title').textContent = data.session.title;
+  $('chat-thread').hidden = false;
+  renderChat();
+  const pending = turns.some(turn => turn.state === 'pending');
+  clearTimeout(chatTimer);
+  if (pending) chatTimer = setTimeout(() => {
+    void readChat(view).catch(error => { if (view === chatView) chatNotice(error.message); });
+  }, 2500);
+}
+
+$('show-chat').onclick = () => {
+  selectWorkspace(true);
+  void loadChats().catch(error => status(error.message));
+};
+$('show-projects').onclick = () => selectWorkspace(false);
+$('chat-older').onclick = () => {
+  $('chat-older').disabled = true;
+  void readChat(chatView, true).catch(error => chatNotice(error.message))
+    .finally(() => { $('chat-older').disabled = false; });
+};
+$('chat-create').onsubmit = async event => {
+  event.preventDefault();
+  const title = $('chat-title-input').value.trim();
+  if (!title) return;
+  const sessionToken = token;
+  $('chat-new').disabled = true;
+  try {
+    const {session} = await api('/chat/sessions', {title});
+    if (sessionToken !== token) return;
+    event.target.reset();
+    await openChat(session.id);
+    await loadChats();
+    $('chat-prompt').focus();
+  } catch (error) {
+    if (sessionToken === token) status(error.message);
+  } finally { $('chat-new').disabled = false; }
+};
+$('chat-compose').onsubmit = async event => {
+  event.preventDefault();
+  const prompt = $('chat-prompt').value.trim();
+  if (!chatSession || !prompt || $('chat-send').disabled) return;
+  const view = chatView;
+  chatSending = true;
+  chatNotice('Enviando mensaje…');
+  turns.push({prompt, state: 'pending'});
+  renderChat();
+  $('chat-prompt').value = '';
+  let errorMessage = '';
+  try {
+    const {turn} = await api(`/chat/sessions/${chatSession}/turns`, {requestId: crypto.randomUUID(), prompt});
+    if (turn.state === 'failed') errorMessage = turn.error;
+  } catch (error) {
+    errorMessage = error.message;
+    if (view === chatView && !$('chat-prompt').value) $('chat-prompt').value = prompt;
+  }
+  if (view !== chatView) return;
+  chatSending = false;
+  turns.pop();
+  try { await readChat(view); }
+  catch (error) { errorMessage ||= error.message; }
+  if (view !== chatView) return;
+  renderChat();
+  chatNotice(errorMessage);
 };

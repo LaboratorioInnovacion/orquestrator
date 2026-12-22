@@ -68,15 +68,20 @@ export class Store {
   }
 
   async migrate() {
-    const sql = await readFile(new URL('./001-initial.sql', import.meta.url), 'utf8');
-    const checksum = hash(sql);
+    const migrations = ['001-initial.sql', '002-chat.sql'];
+    const scripts = await Promise.all(migrations.map(file =>
+      readFile(new URL(file, import.meta.url), 'utf8')));
     await this.tx(async c => {
-      c.exec("CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at text NOT NULL)");
-      const migration = c.query('SELECT checksum FROM schema_migrations WHERE version=1').rows[0];
-      if (migration && migration.checksum !== checksum) throw new Error('La migración aplicada cambió.');
-      if (!migration) {
-        c.exec(sql);
-        c.query('INSERT INTO schema_migrations(version,checksum,applied_at) VALUES(1,$1,utc_now())', [checksum]);
+      c.exec("CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, checksum text NOT NULL, applied_at TEXT NOT NULL)");
+      for (const [index, sql] of scripts.entries()) {
+        const version = index + 1;
+        const checksum = hash(sql);
+        const migration = c.query('SELECT checksum FROM schema_migrations WHERE version=$1', [version]).rows[0];
+        if (migration && migration.checksum !== checksum) throw new Error('La migración aplicada cambió.');
+        if (!migration) {
+          c.exec(sql);
+          c.query('INSERT INTO schema_migrations(version,checksum,applied_at) VALUES($1,$2,utc_now())', [version,checksum]);
+        }
       }
     });
   }
