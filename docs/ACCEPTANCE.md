@@ -25,3 +25,9 @@ Fecha: 2026-11-16. Rama solicitada: main. Arquitectura: runtime nativo, sin Open
 La suite de integración ejecuta 14 pruebas contando la prueba contenedora y el panel. Usa proveedor determinista para probar el motor; no acredita calidad ni disponibilidad de modelos reales. No se usaron credenciales de inferencia ni se consumió presupuesto de un proveedor.
 
 Pendientes: inferencia real con modelo/credenciales, SSE bajo carga y proxy, continuidad de 24 h, métricas operativas y capacidades avanzadas de FEATURES.md. No se declara implementado el alcance completo.
+
+## MVP de prueba
+
+Se verificó el [recorrido de demo](DEMO.md) en Docker Compose con Chromium a 390 px. El panel reprodujo el WAV de eSpeak NG. El flujo de parches rechazó un hash incorrecto y generó un comprobante tras aprobar el plan de ejemplo. El proyecto guiado completó planificación, pregunta al propietario, aprobación, entregas y revisión. Se verificaron el contexto de Engram en un intento posterior, la deduplicación del webhook y la ejecución programada tras un minuto.
+
+Pasaron 39 pruebas unitarias, 18 de integración con Chromium y Engram, y 9 del agente Ubuntu. La demo usa respuestas programadas e inventario ficticio.

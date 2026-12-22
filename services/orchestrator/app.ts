@@ -8,7 +8,24 @@ import { registerRoutes } from './routes.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePlan } from '../../packages/contracts/plan.ts';
 
-export function buildApp({ token, logger = false, store, runtimeEnabled = false, conversationMemory = false, automaticFallback = false, webhookSecret }: { token: string; logger?: boolean; store?: Store; runtimeEnabled?: boolean; conversationMemory?: boolean; automaticFallback?: boolean; webhookSecret?: string }) {
+type AppOptions = {
+  token: string;
+  logger?: boolean;
+  store?: Store;
+  runtimeEnabled?: boolean;
+  conversationMemory?: boolean;
+  automaticFallback?: boolean;
+  webhookSecret?: string;
+  demo?: boolean;
+  vpsReportDir?: string;
+  vpsPatchSocket?: string;
+};
+
+export function buildApp({
+  token, logger = false, store, runtimeEnabled = false, conversationMemory = false,
+  automaticFallback = false, webhookSecret, demo = false,
+  vpsReportDir = process.env.VPS_REPORT_DIR, vpsPatchSocket = process.env.VPS_PATCH_SOCKET
+}: AppOptions) {
   if (token.length < 32 || token.trim() !== token) throw new Error('ORCHESTRATOR_TOKEN requiere al menos 32 caracteres sin espacios exteriores.');
   const app = Fastify({
     logger: logger ? { redact: ['req.headers.authorization'], level: 'info' } : false,
@@ -23,9 +40,8 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
       return reply.code(401).header('WWW-Authenticate', 'Bearer').send({ error: 'unauthorized' });
     }
   });
-  if (process.env.VPS_REPORT_DIR) registerVps(app, process.env.VPS_REPORT_DIR);
-  const patchSocket = process.env.VPS_PATCH_SOCKET;
-  if (patchSocket) registerVpsPatches(app, patchSocket);
+  if (vpsReportDir) registerVps(app, vpsReportDir);
+  if (vpsPatchSocket) registerVpsPatches(app, vpsPatchSocket);
   app.get('/api/v1/health/live', async () => ({ status: 'alive' }));
   app.get('/api/v1/health/ready', async (_request, reply) => {
     let database = false;
@@ -35,11 +51,11 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
       reasons: [...(database ? [] : ['database_not_configured_or_unavailable']), ...(runtimeEnabled ? [] : ['model_not_configured'])] });
   });
   app.get('/api/v1/capabilities', async () => ({
-    engine: 'orquestrator-native', planValidation: true, persistence: !!store, dispatch: !!store && runtimeEnabled,
-    features: { vpsPatches: !!patchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
+    engine: 'orquestrator-native', demo, planValidation: true, persistence: !!store, dispatch: !!store && runtimeEnabled,
+    features: { vpsPatches: !!vpsPatchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
-      vpsReport: !!process.env.VPS_REPORT_DIR, remoteNodes: false, acp: false, multimedia: false, automaticFallback },
+      vpsReport: !!vpsReportDir, remoteNodes: false, acp: false, multimedia: false, automaticFallback },
     openclaw: { required: false }, virtualOffice: { required: false }
   }));
   for (const [url, file, type] of [['/', 'index.html', 'text/html'], ['/panel.js', 'panel.js', 'text/javascript'], ['/panel.css', 'panel.css', 'text/css']]) {

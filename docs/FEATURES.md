@@ -15,19 +15,21 @@ Esta matriz distingue implementación local de validación con un modelo real. E
 | Contexto | Dependencias aceptadas, revisión, decisiones y mensajes | Recorte automático por presupuesto sin alterar el historial SQLite |
 | Memoria | Proyecto, procedencia, revisiones, expiración y corrección | Sin índice vectorial ni memoria global de usuario |
 | Herramientas | Lectura/escritura de textos en DB, memoria, mensajes, planes | Sin filesystem host, shell, navegador ni plugins instalables |
-| Modelos | Chat Completions con tools, URL/modelo configurados en servidor | Contrato HTTP y cambio de modelo ante 429 probados; inferencia con pesos reales pendiente |
+| Modelos | Chat Completions con herramientas y SDK de OpenCode con acceso de Codex | Contrato HTTP y cambio de modelo ante 429 probados; inferencia con pesos reales pendiente |
 | Automatizaciones | Intervalos, pausa, deduplicación, skip de solapamientos | Sin calendario cron ni múltiples zonas de calendario |
 | Ingreso externo | Webhook HMAC/timestamp y pedido idempotente | Requiere secreto propio; proyecto empieza pausado |
 | Canales | Web y API propia | Telegram/email/etc. no implementados |
 | Archivos | Artefactos de texto aislados, checksum y descarga por ID | Sin archivos binarios, navegador ni multimedia |
 | ACP y dispositivos | Deshabilitados | No implementados |
 | Aprobaciones | Acción/hash/versión/expiración y resolución única | No ejecuta por sí misma acciones externas inexistentes |
-| Panel | Objetivos, tareas, entregables, aceptación, cancelación, retry | Probado en Chromium a 390px; actualización manual de tareas |
+| Panel | Objetivos, tareas, entregables, aceptación, cancelación, retry | Probado en Chromium a 390px; automatizaciones, memoria y auditoría visibles |
 | Eventos | Log durable con cursor; SSE y snapshots consistentes | Sin expiración/retención automática ni broker externo |
 | Auditoría | Acciones de propietario con objeto y fecha | Sin exportación/cifrado específico |
 | Presupuesto | Tokens globales por proyecto, reserva antes de llamada | Uso desconocido estimado; sin coste monetario, daily reset ni ajuste desde panel |
 | Fallos | Lease/checkpoint, estado ambiguo, retry explícito reconciliado | No prometer exactamente una vez; no relanzar por timeout |
 | Operación | Compose privado, CI, migraciones checksum, backup y restore aislado | Sin CD automático, alertas externas, HA ni prueba 24 h |
+
+El [MVP de prueba](DEMO.md) reúne estos flujos en un Compose aislado. Los VPS, boletines y decisiones del modelo se simulan. El runtime, SQLite, Engram y eSpeak NG se ejecutan en el contenedor.
 
 Los límites avanzados del documento original no se habilitan por analogía con OpenClaw. Falta implementar y probar cada integración antes de declararla soportada.
 

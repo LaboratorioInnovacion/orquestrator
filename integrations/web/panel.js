@@ -1,17 +1,19 @@
 let token='',projectId=null;
 let vpsPatching = false;
+let features = {};
+let demo = false;
 const $=id=>document.getElementById(id);
 const status=message=>{$('status').textContent=message;};
 async function api(path,body){const response=await fetch(`/api/v1${path}`,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});const data=await response.json();if(!response.ok)throw new Error(data.message??data.error??'Solicitud rechazada');return data;}
 function action(label,fn){const button=document.createElement('button');button.textContent=label;button.onclick=()=>Promise.resolve().then(fn).catch(error=>status(error.message));return button;}
 async function refresh(){const {projects}=await api('/projects');$('projects').replaceChildren(...projects.map(project=>{const li=document.createElement('li');li.append(action(`${project.name} · ${project.paused?'pausado':'activo'}`,()=>openProject(project.id)));return li;}));}
-async function openProject(id){projectId=id;const snapshot=await api(`/projects/${id}`);$('project-name').textContent=snapshot.project.name;$('budget').textContent=`Tokens: ${snapshot.project.consumed} consumidos · ${snapshot.project.reserved} reservados · límite ${snapshot.project.token_limit}`;$('controls').hidden=false;$('tasks').replaceChildren(...snapshot.tasks.map(task=>{const div=document.createElement('div');div.className='task';const title=document.createElement('h3');title.textContent=`${task.key} · ${task.role}`;const state=document.createElement('p');state.className='state';state.textContent=task.status;div.append(title,state,action('Ver intentos y entregas',()=>detail(task.id,div)));if(task.status==='waiting_input')div.append(action('Responder pregunta',async()=>{const detail=await api(`/tasks/${task.id}`);const question=detail.messages.filter(m=>m.type==='question').at(-1)?.content??'Información necesaria';const content=prompt(question);if(!content)return;await api(`/tasks/${task.id}/input`,{version:task.version,content});await openProject(id);}));if(task.status==='reviewing'){div.append(action('Aceptar entrega',async()=>{const evidence=prompt('Evidencia de cumplimiento de los criterios:');if(!evidence)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'accept',evidence});await openProject(id);}),action('Pedir corrección',async()=>{const defect=prompt('Defecto concreto a corregir:');if(!defect)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'reject',evidence:defect,defects:[defect]});await openProject(id);}));}if(!['completed','cancelled'].includes(task.status))div.append(action('Cancelar tarea y descendientes',async()=>{await api(`/tasks/${task.id}/cancel`,{version:task.version});await openProject(id);}));if(['failed','needs_reconciliation','cancelled','blocked'].includes(task.status))div.append(action('Reintentar tras comprobar efectos',async()=>{const evidence=prompt('Describe cómo comprobaste los efectos del intento anterior:');if(!evidence)return;await api(`/tasks/${task.id}/retry`,{version:task.version,reconciled:true,evidence});await openProject(id);}));return div;}));const {events}=await api(`/events?projectId=${id}&cursor=0`);$('events').replaceChildren(...events.map(event=>{const li=document.createElement('li');li.textContent=`${new Date(event.occurred_at).toLocaleString()} · ${event.type} · ${event.task_id??'proyecto'}`;return li;}));}
+async function openProject(id){projectId=id;const snapshot=await api(`/projects/${id}`);$('project-name').textContent=snapshot.project.name;$('budget').textContent=`Tokens: ${snapshot.project.consumed} consumidos · ${snapshot.project.reserved} reservados · límite ${snapshot.project.token_limit}`;$('controls').hidden=false;loadProjectExtras(id);$('tasks').replaceChildren(...snapshot.tasks.map(task=>{const div=document.createElement('div');div.className='task';const title=document.createElement('h3');title.textContent=`${task.key} · ${task.role}`;const state=document.createElement('p');state.className='state';state.textContent=task.status;div.append(title,state,action('Ver intentos y entregas',()=>detail(task.id,div)));if(task.status==='waiting_input')div.append(action('Responder pregunta',async()=>{const detail=await api(`/tasks/${task.id}`);const question=detail.messages.filter(m=>m.type==='question').at(-1)?.content??'Información necesaria';const content=prompt(question);if(!content)return;await api(`/tasks/${task.id}/input`,{version:task.version,content});await openProject(id);}));if(task.status==='reviewing'){div.append(action('Aceptar entrega',async()=>{const evidence=prompt('Evidencia de cumplimiento de los criterios:');if(!evidence)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'accept',evidence});await openProject(id);}),action('Pedir corrección',async()=>{const defect=prompt('Defecto concreto a corregir:');if(!defect)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'reject',evidence:defect,defects:[defect]});await openProject(id);}));}if(!['completed','cancelled'].includes(task.status))div.append(action('Cancelar tarea y descendientes',async()=>{await api(`/tasks/${task.id}/cancel`,{version:task.version});await openProject(id);}));if(['failed','needs_reconciliation','cancelled','blocked'].includes(task.status))div.append(action('Reintentar tras comprobar efectos',async()=>{const evidence=prompt('Describe cómo comprobaste los efectos del intento anterior:');if(!evidence)return;await api(`/tasks/${task.id}/retry`,{version:task.version,reconciled:true,evidence});await openProject(id);}));return div;}));const {events}=await api(`/events?projectId=${id}&cursor=0`);$('events').replaceChildren(...events.map(event=>{const li=document.createElement('li');li.textContent=`${new Date(event.occurred_at).toLocaleString()} · ${event.type} · ${event.task_id??'proyecto'}`;return li;}));}
 async function detail(id,div){div.querySelector('.detail')?.remove();const result=await api(`/tasks/${id}`);const box=document.createElement('div');box.className='detail';for(const artifact of result.artifacts)box.append(action(`Descargar ${artifact.name}`,async()=>{const response=await fetch(`/api/v1/artifacts/${artifact.id}`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('Descarga rechazada');const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=artifact.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));for(const approval of result.approvals.filter(a=>a.status==='pending')){const pre=document.createElement('pre');pre.textContent=JSON.stringify(approval.action,null,2);box.append(pre,...['approved','denied'].map(decision=>action(decision==='approved'?'Aprobar acción exacta':'Denegar',async()=>{await api(`/approvals/${approval.id}/resolve`,{version:approval.version,actionHash:approval.action_hash,decision});await openProject(projectId);})));}const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.attempts.map(({number,status,model,usage,usage_estimated,error})=>({number,status,model,usage,usage_estimated,error})),null,2);box.append(pre);div.append(box);}
-$('login').onsubmit=async event=>{event.preventDefault();token=new FormData(event.target).get('token');try{await refresh();const {features}=await api('/capabilities');$('vps').hidden=!features.vpsReport;vpsPatching=features.vpsPatches;$('auth').hidden=true;$('workspace').hidden=false;event.target.reset();status('Conectado.');if(!$('vps').hidden)startVpsReports();}catch(error){token='';status(error.message);}};
+$('login').onsubmit=async event=>{event.preventDefault();token=new FormData(event.target).get('token');try{await refresh();({features,demo}=await api('/capabilities'));$('demo-banner').hidden=!demo;$('vps').hidden=!features.vpsReport;vpsPatching=features.vpsPatches;$('auth').hidden=true;$('workspace').hidden=false;event.target.reset();status('Conectado.');if(!$('vps').hidden)startVpsReports();}catch(error){token='';status(error.message);}};
 $('create').onsubmit=async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));try{const result=await api('/requests',{...data,tokenLimit:Number(data.tokenLimit),source:'web',externalId:crypto.randomUUID()});await refresh();await openProject(result.projectId);event.target.reset();}catch(error){status(error.message);}};
 $('plan').onsubmit=async event=>{event.preventDefault();try{if(!projectId)throw new Error('Selecciona un proyecto.');await api(`/projects/${projectId}/plans`,JSON.parse(new FormData(event.target).get('definition')));await openProject(projectId);status('Plan guardado.');}catch(error){status(error.message);}};
 for(const cmd of ['pause','resume'])$(''+cmd).onclick=()=>api(`/projects/${projectId}/${cmd}`,{}).then(()=>openProject(projectId)).catch(error=>status(error.message));
-$('refresh').onclick=()=>refresh().catch(error=>status(error.message));$('reload-project').onclick=()=>openProject(projectId).catch(error=>status(error.message));$('logout').onclick=()=>{token='';projectId=null;stopVpsReports();$('workspace').hidden=true;$('auth').hidden=false;$('projects').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();status('Desconectado.');};
+$('refresh').onclick=()=>refresh().catch(error=>status(error.message));$('reload-project').onclick=()=>openProject(projectId).catch(error=>status(error.message));$('logout').onclick=()=>{token='';projectId=null;stopVpsReports();$('automation-list').replaceChildren();$('memory-list').replaceChildren();$('workspace').hidden=true;$('auth').hidden=false;$('projects').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();status('Desconectado.');};
 
 let vpsTimer;
 let vpsVoiceEnabled = false;
@@ -190,6 +192,9 @@ const patchLabels = {
   failed: 'La simulación falló. Consultá el registro del agente.'
 };
 
+const patchLabel = state => demo && state === 'applied'
+  ? 'Aplicación simulada y verificada.' : patchLabels[state] ?? state;
+
 async function openPatchPanel(host, manual) {
   closePatchPanel();
   const revision = patchPanelRevision;
@@ -209,7 +214,10 @@ async function openPatchPanel(host, manual) {
     for (const button of content.querySelectorAll('button')) button.disabled = true;
     try {
       const {job} = await api(path, body);
-      if (current()) render(job);
+      if (current()) {
+        render(job);
+        if (body?.fingerprint && job?.state === 'applied') void refreshVpsReport(true);
+      }
     } catch (error) {
       if (current()) {
         content.textContent = error.message;
@@ -221,7 +229,7 @@ async function openPatchPanel(host, manual) {
   function render(job) {
     const expired = job?.state === 'ready' && Date.now() >= job.expiresAt * 1000;
     content.textContent = expired ? 'La simulación venció. Generá una nueva.'
-      : job ? patchLabels[job.state] ?? job.state : 'Sin simulación para este servidor.';
+      : job ? patchLabel(job.state) : 'Sin simulación para este servidor.';
     if (job?.result?.packages?.length) {
       const list = document.createElement('ul');
       for (const item of job.result.packages) {
@@ -246,7 +254,7 @@ async function openPatchPanel(host, manual) {
       return;
     }
     if (manual && job?.state === 'ready' && !expired) {
-      content.append(action('Aprobar e instalar estas versiones', () =>
+      content.append(action(demo ? 'Aprobar la aplicación simulada' : 'Aprobar e instalar estas versiones', () =>
         update('/vps/patches/' + job.id + '/approve', {fingerprint: job.result.fingerprint})));
     }
     if (manual) content.append(action('Simular actualizaciones', () => update('/vps/patches', {host})));
@@ -270,7 +278,7 @@ async function openPatchPanel(host, manual) {
     try {
       const {job} = await api('/vps/patches/' + id);
       if (!current() || selectedReceipt !== id) return;
-      description.textContent = patchLabels[job.state] ?? job.state;
+      description.textContent = patchLabel(job.state);
       for (const pkg of job.result?.packages ?? []) {
         const line = document.createElement('div');
         line.textContent = pkg.package + ' · ' + pkg.installed + ' → ' + pkg.security;
@@ -299,7 +307,7 @@ async function openPatchPanel(host, manual) {
         const date = new Date(job.createdAt * 1000).toLocaleString();
         const approved = job.approvedAt ? ' · Aprobado ' + new Date(job.approvedAt * 1000).toLocaleString() : '';
         const finished = job.finishedAt ? ' · Terminó ' + new Date(job.finishedAt * 1000).toLocaleString() : '';
-        row.append(date + ' · ' + (patchLabels[job.state] ?? job.state) + approved + finished + ' ',
+        row.append(date + ' · ' + (patchLabel(job.state)) + approved + finished + ' ',
           action('Ver comprobante', () => showReceipt(job.id)));
         list.append(row);
       }
@@ -317,3 +325,65 @@ async function openPatchPanel(host, manual) {
 
   await update('/vps/patches/recent/' + encodeURIComponent(host));
 }
+
+function loadProjectExtras(id) {
+  $('project-automation').hidden = !features.automations;
+  $('project-memory').hidden = !features.memory;
+  if ($('project-automation').open && features.automations) void showAutomations(id);
+  if ($('project-memory').open && features.memory) void showMemory(id);
+}
+
+async function showAutomations(id) {
+  const box = $('automation-list');
+  box.textContent = 'Consultando automatizaciones…';
+  try {
+    const {automations} = await api(`/projects/${id}/automations`);
+    if (id !== projectId) return;
+    box.replaceChildren();
+    if (!automations.length) box.textContent = 'Este proyecto no tiene automatizaciones.';
+    for (const automation of automations) {
+      const row = document.createElement('p');
+      const schedule = automation.paused ? 'Pausada' : 'Próxima ejecución: ' + new Date(automation.next_at).toLocaleString();
+      row.textContent = `${automation.name} · cada ${automation.interval_seconds} s · ${schedule} `;
+      row.append(action(automation.paused ? 'Activar automatización' : 'Pausar automatización', async () => {
+        await api(`/automations/${automation.id}/${automation.paused ? 'resume' : 'pause'}`, {});
+        if (id === projectId) await showAutomations(id);
+      }));
+      box.append(row);
+    }
+  } catch (error) {
+    if (id === projectId) box.textContent = error.message;
+  }
+}
+
+async function showMemory(id) {
+  const box = $('memory-list');
+  box.textContent = 'Consultando memoria y auditoría…';
+  try {
+    const [{memories}, {entries}] = await Promise.all([
+      api(`/projects/${id}/memories`), api(`/projects/${id}/audit`)
+    ]);
+    if (id !== projectId) return;
+    box.replaceChildren();
+    for (const entry of memories) {
+      const row = document.createElement('p');
+      row.textContent = `${entry.key} · ${entry.content} · ${entry.source}`;
+      box.append(row);
+    }
+    const list = document.createElement('ul');
+    for (const entry of entries) {
+      const row = document.createElement('li');
+      row.textContent = `${new Date(entry.occurred_at).toLocaleString()} · ${entry.operation}`;
+      list.append(row);
+    }
+    box.append(memories.length ? '' : 'Todavía no hay recuerdos guardados en el proyecto. ', list);
+  } catch (error) {
+    if (id === projectId) box.textContent = error.message;
+  }
+}
+$('project-automation').ontoggle = () => {
+  if ($('project-automation').open && projectId) void showAutomations(projectId);
+};
+$('project-memory').ontoggle = () => {
+  if ($('project-memory').open && projectId) void showMemory(projectId);
+};

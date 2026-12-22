@@ -12,13 +12,15 @@ Recibir objetivos, convertirlos en planes verificables, asignar agentes especial
 
 Instalación inicial: propietario único, acceso privado, VPS Ubuntu, Docker Compose y SQLite. Fechas UTC; presentación con zona explícita. Las funciones avanzadas se habilitan por capacidad real. No afirmar que todas están terminadas por existir un contrato.
 
+El [MVP de prueba](docs/DEMO.md) usa un Compose separado con un modelo determinista, dos VPS simulados y un proyecto guiado. La aceptación incluye el ciclo de planificación, preguntas y aprobaciones, entrega, memoria, automatización y aviso escrito y hablado de mantenimiento. El piloto con OpenCode y servidores remotos valida las conexiones que el MVP simula.
+
 ## 3. Arquitectura
 
 - API TypeScript/Fastify: autenticación del propietario, comandos y consultas.
 - Contratos Zod: planes, estados y entradas validadas.
 - Scheduler propio: DAG, límites globales/especialistas, exclusión de workspace, pausa y bloqueo por dependencias.
 - Runtime propio: perfiles, sesiones, bucle modelo/herramientas, límites de pasos y tokens, cancelación y checkpoints.
-- Proveedor de modelos: API de chat compatible con OpenAI configurable, sin dependencia de una suscripción de chat. No incluye credenciales ni presupuesto gratuito.
+- Proveedor de modelos: API compatible con Chat Completions o SDK de OpenCode. El acceso opcional con suscripción de Codex se autoriza en OpenCode.
 - SQLite: objetivos, planes versionados, tareas, intentos, checkpoints, memoria, entregables, aprobaciones, eventos y auditoría.
 - Herramientas propias: lectura/escritura aislada y memoria; capacidades externas solo con implementación y autoridad explícitas.
 - Panel web propio: objetivos, tareas, eventos y resultados. My Virtual Office deja de ser dependencia; cualquier puente futuro es opcional.

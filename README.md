@@ -20,6 +20,15 @@ Diseño vigente: [SDD 3.0](SDD.md). El SDD anterior se conserva como referencia 
 
 No están implementados shell, navegador de agentes, canales de mensajería, multimedia, ACP, nodos remotos, plugins dinámicos, RAG vectorial, cron con calendario ni presupuesto monetario. No se han probado inferencias con un proveedor real ni estabilidad de 24 h. Consultar [estado completo](docs/FEATURES.md).
 
+## Probar el MVP
+
+```sh
+docker compose -f deploy/demo/compose.yaml up -d --build --wait
+docker compose -f deploy/demo/compose.yaml logs demo
+```
+
+Abrí **http://127.0.0.1:3030** e ingresá el token de demo de los logs. El [recorrido del MVP](docs/DEMO.md) cubre el panel de VPS, voz y texto, aprobación de parches simulados, planificación, entregas y automatizaciones.
+
 ## Arranque con Docker
 
 ```sh
