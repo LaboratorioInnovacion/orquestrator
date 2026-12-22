@@ -43,7 +43,7 @@ summary { cursor:pointer; }
   aside, .chat { padding:14px; }
 }
 
-#workspace-nav { display:flex; gap:8px; margin-bottom:14px; }
+#workspace-nav { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
 #workspace-nav button[aria-pressed="false"] { background:#26354b; color:#e9f0fd; }
 .task-fields { min-width:0; border:1px solid #354259; border-radius:10px; margin:15px 0; padding:12px; }
 .task-fields label { margin:8px 0; }
@@ -115,5 +115,8 @@ summary { cursor:pointer; }
 .project-memory pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 #server-form label, #server-form .actions { margin-top:12px; }
 #server-list { margin-top:12px; }
-#server-key-help { display:block; margin-top:6px; color:inherit; }
 #server-fingerprint { overflow-wrap:anywhere; }
+#server-trust-actions { align-items:center; }
+#server-key-state, #server-list small { font-size:.85rem; }
+#server-list small { display:block; opacity:.8; margin-top:4px; }
+#server-manual-key { padding:10px 0 4px; border:0; }

@@ -96,6 +96,7 @@ function startDesktop() {
     ['Cambiar modelo', 'Ctrl+M', () => { $('show-chat').click(); $('codex').open = true; $('model').focus(); }],
     ['Vincular Codex', '', () => { $('show-chat').click(); $('codex').open = true; $('link').click(); }],
     ['Proyectos', '', () => $('show-projects').click()],
+    ['Servidores SSH', '', () => $('show-servers').click()],
     ['Cancelar ejecución', 'Esc', () => { if (!$('cancel').hidden) $('cancel').click(); }],
     ['Buscar actualización', '', () => update.click()]
   ];

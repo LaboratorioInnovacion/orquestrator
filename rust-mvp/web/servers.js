@@ -15,6 +15,7 @@ export function setupServers(api) {
   const list = $('server-list');
   const test = $('server-test');
   const remove = $('server-remove');
+  const save = $('server-save');
   const keyField = $('server-key');
   const discover = $('server-discover');
   const notice = message => { $('server-notice').textContent = message; };
@@ -25,7 +26,6 @@ export function setupServers(api) {
   let inFlight = new Set();
   let discoveryVersion = 0;
   let candidate;
-  let confirmed;
 
   function clearCandidate() {
     discoveryVersion++;
@@ -43,28 +43,47 @@ export function setupServers(api) {
 
   function updateResult() {
     const busy = inFlight.has(selected?.id);
-    test.disabled = busy;
+    test.disabled = save.disabled = remove.disabled = busy;
     $('server-result').textContent = busy ? 'Probando conexión SSH…'
       : status[selected?.last_test] ?? (selected ? 'Conexión sin comprobar.' : '');
   }
 
+  function keyState() {
+    const hasKey = Boolean(keyField.value.trim());
+    discover.classList.toggle('secondary', hasKey);
+    save.classList.toggle('secondary', !hasKey);
+    $('server-key-state').textContent = hasKey ? 'Clave lista para verificar' : 'Falta confirmar la clave';
+  }
+
   function renderList() {
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.serverId : undefined;
+    let restoreFocus;
     list.replaceChildren(...items.map(item => {
       const row = document.createElement('li');
       const action = document.createElement('button');
+      const summary = document.createElement('small');
       action.type = 'button';
       action.textContent = item.name;
+      const target = item.host.includes(':') ? '[' + item.host + ']' : item.host;
+      const state = inFlight.has(item.id) ? 'Probando…' : item.last_test === 'ok' ? 'Verificado'
+        : item.last_test === 'demo' ? 'Demo' : item.last_test ? 'Revisar conexión' : 'Pendiente';
+      summary.textContent = target + ':' + item.port + ' · ' + state;
+      action.append(summary);
+      action.dataset.serverId = item.id;
+      action.setAttribute('aria-label',item.name);
+      action.setAttribute('aria-description',summary.textContent);
+      if (item.id === focused) restoreFocus = action;
       if (item.id === selected?.id) action.setAttribute('aria-current','true');
       action.onclick = () => edit(item);
       row.append(action);
       return row;
     }));
+    restoreFocus?.focus();
   }
 
   function edit(item) {
     editVersion++;
     clearCandidate();
-    confirmed = undefined;
     selected = item;
     form.hidden = false;
     $('server-save').disabled = false;
@@ -76,12 +95,14 @@ export function setupServers(api) {
     $('server-port').value = item?.port ?? 22;
     $('server-user').value = item?.username ?? '';
     keyField.value = item?.host_key ?? '';
+    $('server-manual-key').open = false;
     const jump = $('server-jump');
     jump.replaceChildren(new Option('Conexión directa',''), ...items
       .filter(server => !server.jump && server.id !== item?.id)
       .map(server => new Option(server.name,server.id)));
     jump.value = item?.jump ?? '';
     test.hidden = remove.hidden = !item;
+    keyState();
     updateResult();
     renderList();
   }
@@ -116,16 +137,16 @@ export function setupServers(api) {
     } catch (error) { if (view === generation) notice(error.message); }
   }
 
-  $('server-new').onclick = () => { edit(); $('server-name').focus(); };
+  $('server-new').onclick = () => { edit(); $('server-host').focus(); };
 
   for (const field of ['server-host','server-port','server-jump']) {
     $(field).addEventListener('input', () => {
       clearCandidate();
-      if (confirmed !== undefined && keyField.value === confirmed) keyField.value = '';
-      confirmed = undefined;
+      keyField.value = '';
+      keyState();
     });
   }
-  keyField.oninput = () => { clearCandidate(); confirmed = undefined; };
+  keyField.oninput = () => { clearCandidate(); keyState(); };
 
   discover.onclick = async () => {
     const host = $('server-host');
@@ -155,22 +176,28 @@ export function setupServers(api) {
 
   $('server-trust').onclick = () => {
     if (!candidate) return;
-    keyField.value = confirmed = candidate;
+    keyField.value = candidate;
     clearCandidate();
-    discoveryNotice('Huella confirmada. Guardá el servidor para conservar la clave.');
-    $('server-save').focus();
+    keyState();
+    discoveryNotice('Huella confirmada.');
+    (form.checkValidity() ? save : $('server-user')).focus();
   };
   $('server-reject').onclick = () => { clearCandidate(); discover.focus(); };
 
   form.onsubmit = async event => {
     event.preventDefault();
+    if (!keyField.value.trim()) {
+      discoveryNotice('Detectá la clave del host y confirmá la huella para continuar.');
+      discover.focus();
+      return;
+    }
     const view = generation;
     const editor = editVersion;
-    const save = $('server-save');
+    const host = $('server-host').value.trim();
     save.disabled = true;
     try {
       const result = await api(selected ? '/servers/' + selected.id : '/servers',{
-        name:$('server-name').value,host:$('server-host').value,
+        name:$('server-name').value.trim() || host.slice(0,100),host,
         port:$('server-port').valueAsNumber,username:$('server-user').value,
         host_key:keyField.value,jump:$('server-jump').value || null
       });
@@ -179,15 +206,17 @@ export function setupServers(api) {
       items = refreshed;
       if (editor === editVersion) { edit(result); notice('Servidor guardado.'); }
       else renderList();
+      void testStored(result.id);
     } catch (error) { if (view === generation && editor === editVersion) notice(error.message); }
     finally { if (view === generation && editor === editVersion) save.disabled = false; }
   };
 
-  test.onclick = async () => {
-    const id = selected.id;
+  async function testStored(id) {
     const running = inFlight;
+    if (running.has(id)) return;
     running.add(id);
-    updateResult();
+    if (selected?.id === id) updateResult();
+    renderList();
     try {
       const result = await api('/servers/' + id + '/test',{});
       if (running !== inFlight) return;
@@ -197,9 +226,13 @@ export function setupServers(api) {
       if (running === inFlight && selected?.id === id && !workspace.hidden) notice(error.message);
     } finally {
       running.delete(id);
-      if (running === inFlight && selected?.id === id && !workspace.hidden) updateResult();
+      if (running === inFlight && !workspace.hidden) {
+        if (selected?.id === id) updateResult();
+        renderList();
+      }
     }
-  };
+  }
+  test.onclick = () => { if (selected) void testStored(selected.id); };
 
   remove.onclick = async () => {
     const id = selected.id;

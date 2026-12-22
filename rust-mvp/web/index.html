@@ -32,15 +32,15 @@
         <p id="server-notice" role="status"></p>
         <form id="server-form" hidden>
           <h1 id="server-heading">Añadir servidor</h1>
-          <label for="server-name">Nombre</label><input id="server-name" maxlength="100" required>
+          <label for="server-name">Nombre opcional</label><input id="server-name" maxlength="100" placeholder="Se usa la dirección si queda vacío">
           <label for="server-host">Nombre DNS o IP</label><input id="server-host" maxlength="253" required spellcheck="false">
           <label for="server-port">Puerto SSH</label><input id="server-port" type="number" min="1" max="65535" value="22" required>
           <label for="server-user">Usuario SSH</label><input id="server-user" maxlength="64" required spellcheck="false">
           <label for="server-jump">Bastión</label><select id="server-jump"></select>
-          <label for="server-key">Clave pública de host</label>
-          <input id="server-key" required maxlength="4500" placeholder="ssh-ed25519 …" aria-describedby="server-key-help" spellcheck="false" autocomplete="off">
-          <small id="server-key-help">Detectá la clave o pegala desde la consola de confianza del VPS. El inicio de sesión usa tu agente SSH o las claves locales.</small>
-          <div class="actions"><button id="server-discover" type="button" class="secondary">Detectar clave del host</button></div>
+          <div class="actions" id="server-trust-actions">
+            <button id="server-discover" type="button">Detectar clave del host</button>
+            <span id="server-key-state"></span>
+          </div>
           <p id="server-discovery-status" role="status" hidden></p>
           <div id="server-candidate" class="project-memory" hidden>
             <p id="server-fingerprint-help"></p>
@@ -50,9 +50,14 @@
               <button id="server-reject" type="button" class="secondary">Descartar</button>
             </div>
           </div>
+          <details id="server-manual-key">
+            <summary>Pegar clave manualmente</summary>
+            <label for="server-key">Clave pública de host</label>
+            <input id="server-key" maxlength="4500" placeholder="ssh-ed25519 …" spellcheck="false" autocomplete="off">
+          </details>
           <div class="actions">
-            <button id="server-save" type="submit">Guardar servidor</button>
-            <button id="server-test" type="button" class="secondary" hidden>Probar conexión guardada</button>
+            <button id="server-save" type="submit">Guardar y probar</button>
+            <button id="server-test" type="button" class="secondary" hidden>Probar otra vez</button>
             <button id="server-remove" type="button" class="secondary" hidden>Eliminar servidor</button>
           </div>
           <p id="server-result" role="status"></p>
