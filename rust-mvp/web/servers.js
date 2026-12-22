@@ -15,12 +15,31 @@ export function setupServers(api) {
   const list = $('server-list');
   const test = $('server-test');
   const remove = $('server-remove');
+  const keyField = $('server-key');
+  const discover = $('server-discover');
   const notice = message => { $('server-notice').textContent = message; };
   let items = [];
   let selected;
   let generation = 0;
   let editVersion = 0;
   let inFlight = new Set();
+  let discoveryVersion = 0;
+  let candidate;
+  let confirmed;
+
+  function clearCandidate() {
+    discoveryVersion++;
+    candidate = undefined;
+    discover.disabled = false;
+    $('server-candidate').hidden = true;
+    $('server-discovery-status').hidden = true;
+  }
+
+  function discoveryNotice(message) {
+    const label = $('server-discovery-status');
+    label.textContent = message;
+    label.hidden = false;
+  }
 
   function updateResult() {
     const busy = inFlight.has(selected?.id);
@@ -44,6 +63,8 @@ export function setupServers(api) {
 
   function edit(item) {
     editVersion++;
+    clearCandidate();
+    confirmed = undefined;
     selected = item;
     form.hidden = false;
     $('server-save').disabled = false;
@@ -54,7 +75,7 @@ export function setupServers(api) {
     $('server-host').value = item?.host ?? '';
     $('server-port').value = item?.port ?? 22;
     $('server-user').value = item?.username ?? '';
-    $('server-key').value = item?.host_key ?? '';
+    keyField.value = item?.host_key ?? '';
     const jump = $('server-jump');
     jump.replaceChildren(new Option('Conexión directa',''), ...items
       .filter(server => !server.jump && server.id !== item?.id)
@@ -67,6 +88,7 @@ export function setupServers(api) {
 
   function hide() {
     generation++;
+    clearCandidate();
     workspace.hidden = true;
   }
 
@@ -95,6 +117,51 @@ export function setupServers(api) {
   }
 
   $('server-new').onclick = () => { edit(); $('server-name').focus(); };
+
+  for (const field of ['server-host','server-port','server-jump']) {
+    $(field).addEventListener('input', () => {
+      clearCandidate();
+      if (confirmed !== undefined && keyField.value === confirmed) keyField.value = '';
+      confirmed = undefined;
+    });
+  }
+  keyField.oninput = () => { clearCandidate(); confirmed = undefined; };
+
+  discover.onclick = async () => {
+    const host = $('server-host');
+    const port = $('server-port');
+    if (!host.reportValidity() || !port.reportValidity()) return;
+    clearCandidate();
+    const version = discoveryVersion;
+    discover.disabled = true;
+    discoveryNotice('Detectando la clave del host…');
+    try {
+      const result = await api('/servers/discover-key', {
+        host:host.value, port:port.valueAsNumber, jump:$('server-jump').value || null
+      });
+      if (version !== discoveryVersion) return;
+      candidate = result.key;
+      $('server-fingerprint').textContent = result.fingerprint;
+      $('server-fingerprint-help').textContent = selected?.host_key && selected.host_key !== candidate
+        ? 'La clave es distinta de la guardada. Compará la nueva huella con la de la consola de confianza del VPS.'
+        : 'Compará la huella con la que figura en la consola de confianza del VPS antes de confirmar.';
+      $('server-candidate').hidden = false;
+      if (result.demo) discoveryNotice('Huella simulada de la demo.');
+      else $('server-discovery-status').hidden = true;
+      $('server-trust').focus();
+    } catch (error) { if (version === discoveryVersion) discoveryNotice(error.message); }
+    finally { if (version === discoveryVersion) discover.disabled = false; }
+  };
+
+  $('server-trust').onclick = () => {
+    if (!candidate) return;
+    keyField.value = confirmed = candidate;
+    clearCandidate();
+    discoveryNotice('Huella confirmada. Guardá el servidor para conservar la clave.');
+    $('server-save').focus();
+  };
+  $('server-reject').onclick = () => { clearCandidate(); discover.focus(); };
+
   form.onsubmit = async event => {
     event.preventDefault();
     const view = generation;
@@ -105,7 +172,7 @@ export function setupServers(api) {
       const result = await api(selected ? '/servers/' + selected.id : '/servers',{
         name:$('server-name').value,host:$('server-host').value,
         port:$('server-port').valueAsNumber,username:$('server-user').value,
-        host_key:$('server-key').value,jump:$('server-jump').value || null
+        host_key:keyField.value,jump:$('server-jump').value || null
       });
       const refreshed = await api('/servers');
       if (view !== generation) return;

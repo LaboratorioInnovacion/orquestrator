@@ -432,6 +432,32 @@ async fn draft_can_be_reopened_edited_and_published_without_dispatching_tasks() 
 async fn server_inventory_persists_and_restricts_bastions_to_a_single_hop() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(directory.path());
+    let discovery = json!({"host":"192.0.2.20","port":22});
+    let without_token = daemon
+        .client
+        .post(format!("{}/api/servers/discover-key", daemon.base))
+        .json(&discovery)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(without_token.status(), StatusCode::UNAUTHORIZED);
+    let candidate = daemon.post("/api/servers/discover-key", discovery).await;
+    assert_eq!(candidate["demo"], true);
+    assert!(
+        candidate["fingerprint"]
+            .as_str()
+            .unwrap()
+            .starts_with("SHA256:")
+    );
+    assert_eq!(
+        daemon
+            .get("/api/servers")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
     let body = json!({"name":"Principal","host":"192.0.2.20","username":"ubuntu","port":22,
         "host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestFixtureOnly000000000000000000000000"});
     let first = daemon.post("/api/servers", body.clone()).await;

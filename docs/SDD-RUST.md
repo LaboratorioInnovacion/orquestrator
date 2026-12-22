@@ -19,7 +19,7 @@ OpenCode aporta el acceso a los modelos como proveedor externo opcional. El moto
 | Proveedor | Sesiones temporales de OpenCode con herramientas nativas denegadas. El usuario vincula Codex por código de dispositivo y selecciona un modelo. |
 | Actualización de escritorio | Búsqueda y confirmación desde el panel. Requiere un manifiesto en red local y paquetes firmados con la clave pública de confianza configurada en el cliente. |
 | Memoria y perfil | Observaciones editables por proyecto, FTS5 con extractos, redacción antes de guardar y un perfil TOML de lectura con política registrada por intento. |
-| Conexiones SSH | Inventario de servidores en web y Desktop, prueba manual con OpenSSH, clave de host explícita por servidor, bastión opcional y resultado persistido. |
+| Conexiones SSH | Inventario en web y Desktop, detección de clave con confirmación de huella, prueba autenticada con OpenSSH, bastión opcional y resultado persistido. |
 
 ## Arquitectura objetivo
 
@@ -50,6 +50,8 @@ Los procesos iniciados por el daemon pasan por un adaptador de plataforma. El MV
 El daemon conserva el estado por usuario en `%LOCALAPPDATA%\orquestrator-rust` en Windows y en `$XDG_DATA_HOME/orquestrator-rust` o `~/.local/share/orquestrator-rust` en Linux. Estas rutas siguen siendo las predeterminadas para mantener el acceso a la instalación existente. El usuario puede elegir otra ruta con `--data`. Una futura carpeta opcional `.orquestador/` en la raíz de un proyecto podrá alojar perfiles y políticas declarativas versionables. La base SQLite, las credenciales y el inventario personal pertenecen al daemon. En una instalación permanente, el daemon se podrá ejecutar bajo una cuenta de servicio con un directorio de datos propio.
 
 El panel **Servidores** administra varias conexiones de VPS del usuario. Cada entrada tiene un nombre, usuario, host, puerto, clave pública de host y, si corresponde, un bastión registrado. El daemon usa OpenSSH con verificación estricta de la identidad del servidor. Las claves privadas permanecen bajo el control del sistema operativo o de `ssh-agent`. La conexión por bastión usa `ProxyJump` con verificación de ambas máquinas. El registro y las comprobaciones se limitan a los destinos que da de alta el usuario.
+
+Durante el alta, OpenSSH obtiene la clave candidata del destino en un archivo temporal con la autenticación de usuario deshabilitada para ese destino. Si hay un bastión, se mantiene su verificación estricta con la clave ya guardada. El panel muestra la huella SHA‑256 para que el usuario pueda compararla y confirmarla antes de guardar el servidor.
 
 El panel admite alta, edición, eliminación y prueba explícita de conexiones, con estado individual por VPS, cuatro pruebas simultáneas y una activa por destino. Quedan pendientes las comprobaciones de inventario de paquetes de Ubuntu y el agente de mantenimiento. La instalación de parches requerirá una aprobación que identifique el servidor y los paquetes propuestos. El daemon ejecutará operaciones predeterminadas de mantenimiento y registrará el resultado por servidor. Los comandos remotos y los permisos quedan definidos en el daemon, fuera del texto que genera el modelo.
 

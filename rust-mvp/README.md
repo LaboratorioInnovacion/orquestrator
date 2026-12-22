@@ -14,9 +14,9 @@ El ZIP incluye OpenCode 1.19.6. Los datos se guardan en `%LOCALAPPDATA%\orquestr
 
 ## Servidores SSH
 
-En **Servidores → Añadir servidor**, ingresá el nombre, dirección, puerto, usuario y la **clave pública de host** obtenida desde la consola de confianza de tu VPS. Para un servidor accesible mediante otro VPS, guardá primero el bastión como conexión directa y selecciónalo al configurar el servidor interno. Guardá y pulsá **Probar conexión guardada**. El último resultado queda asociado al servidor.
+En **Servidores → Añadir servidor**, ingresá el nombre, la dirección, el puerto y el usuario. Pulsá **Detectar clave del host**, compará la huella SHA‑256 con la de la consola de confianza del VPS y elegí **Confirmar huella**. También podés pegar manualmente la clave pública. Para un servidor accesible mediante otro VPS, guardá primero el bastión como conexión directa y seleccionalo antes de detectar la clave del servidor interno. Guardá y pulsá **Probar conexión guardada**. El último resultado queda asociado al servidor.
 
-La prueba usa el cliente OpenSSH del sistema y las identidades de `ssh-agent` o de la carpeta SSH local. En Windows activá la característica opcional **Cliente OpenSSH** si la app indica que falta. La clave pública de host se verifica tanto en el destino como en el bastión. Las claves privadas se mantienen en el equipo que ejecuta el daemon. La prueba en modo demo simula el resultado.
+La detección usa OpenSSH del sistema para leer la clave candidata en una conexión temporal. La clave se incorpora al registro cuando guardás. La prueba usa las identidades de `ssh-agent` o de la carpeta SSH local y verifica las claves del destino y del bastión. En Windows activá la característica opcional **Cliente OpenSSH** si la app indica que falta. La demo simula la detección y el resultado de la prueba.
 
 ## Generar un plan desde un objetivo
 
