@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "package-sidecars/orquestrator-rust.exe": "orquestrator-rust.exe",
+      "package-sidecars/orquestrator-tui.exe": "orquestrator-tui.exe",
+      "package-sidecars/opencode.exe": "opencode.exe",
+      "package-sidecars/OPENCODE-LICENSE.txt": "OPENCODE-LICENSE.txt"
+    }
+  }
+}

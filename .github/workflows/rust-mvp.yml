@@ -30,6 +30,16 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: cargo +stable test --locked --release
       - run: cargo +stable build --locked --release
+      - name: Instalar WebKitGTK para escritorio
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Compilar y probar escritorio
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo +stable test --locked --release --manifest-path desktop/Cargo.toml
+          cargo +stable build --locked --release --manifest-path desktop/Cargo.toml
       - name: Armar paquete portátil
         env:
           SUFFIX: ${{ matrix.suffix }}
@@ -37,6 +47,8 @@ jobs:
         run: |
           mkdir bundle
           cp "target/release/orquestrator-rust$SUFFIX" bundle/
+          cp "target/release/orquestrator-tui$SUFFIX" bundle/
+          cp "target/release/orquestrator-desktop$SUFFIX" bundle/
           npm pack "$PACKAGE@1.19.6" --pack-destination bundle
           tar -xzf "bundle/$PACKAGE-1.19.6.tgz" -C bundle "package/bin/opencode$SUFFIX"
           mv "bundle/package/bin/opencode$SUFFIX" bundle/
@@ -44,7 +56,7 @@ jobs:
           rm "bundle/$PACKAGE-1.19.6.tgz"
           cp README.md bundle/LEEME.md
           cp OPENCODE-LICENSE.txt bundle/
-          if [ -n "$SUFFIX" ]; then cp Probar-demo.cmd bundle/; fi
+          if [ -n "$SUFFIX" ]; then cp Probar-demo.cmd Probar-TUI.cmd Probar-Desktop.cmd bundle/; fi
       - uses: actions/upload-artifact@v4
         with:
           name: orquestrator-rust-${{ matrix.bundle }}

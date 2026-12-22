@@ -17,6 +17,7 @@ use axum::{
 use clap::Parser;
 use db::Db;
 use opencode::OpenCode;
+use orquestrator_rust::local::{data_path, open_url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -88,6 +89,8 @@ struct App {
     db: Db,
     provider: Provider,
     owner: String,
+    parent_token: Option<String>,
+    update_dir: PathBuf,
     control: Mutex<Control>,
     shutdown: CancellationToken,
 }
@@ -484,10 +487,63 @@ async fn events(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
+async fn interface(State(app): State<Arc<App>>) -> Json<Value> {
+    Json(json!({"engine":"orquestrator-rust","demo":matches!(app.provider, Provider::Demo)}))
+}
+
+#[derive(Deserialize)]
+struct Close {
+    nonce: String,
+}
+
+async fn close_local(State(app): State<Arc<App>>, Json(body): Json<Close>) -> Api<Json<Value>> {
+    let token = app.parent_token.as_ref().ok_or_else(missing)?;
+    if !bool::from(token.as_bytes().ct_eq(body.nonce.as_bytes())) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "El cliente no inició este daemon.",
+        ));
+    }
+    app.shutdown.cancel();
+    Ok(Json(json!({"closing":true})))
+}
+
+async fn desktop_config(
+    State(app): State<Arc<App>>,
+) -> Api<Json<Option<orquestrator_rust::update_config::Config>>> {
+    let config = orquestrator_rust::update_config::Config::read(&app.update_dir).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "No se pudo leer la configuración local.",
+        )
+    })?;
+    Ok(Json(config))
+}
+
+async fn save_desktop_config(
+    State(app): State<Arc<App>>,
+    Json(config): Json<orquestrator_rust::update_config::Config>,
+) -> Api<Json<Value>> {
+    config.validate().map_err(bad)?;
+    config.save(&app.update_dir).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "No se pudo guardar la configuración local.",
+        )
+    })?;
+    Ok(Json(json!({"saved":true})))
+}
+
 fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .merge(projects::routes())
         .merge(planning::routes())
+        .route("/interface", get(interface))
+        .route(
+            "/desktop/update-config",
+            get(desktop_config).post(save_desktop_config),
+        )
+        .route("/local/shutdown", post(close_local))
         .route("/settings", get(settings))
         .route("/codex/device", get(link_status).post(start_link))
         .route("/model", post(select_model))
@@ -499,6 +555,10 @@ fn router(app: Arc<App>) -> Router {
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     Router::new()
         .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
+        .route("/desktop", get(|| async {
+            Html(include_str!("../web/index.html").replace("<body>", r#"<body class="desktop">"#))
+        }))
+        .route("/desktop.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/desktop.js")) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
         .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))
@@ -513,25 +573,6 @@ fn router(app: Arc<App>) -> Router {
             response
         }))
         .with_state(app)
-}
-
-fn data_path(demo: bool) -> io::Result<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
-            })
-    };
-    let mut path = base
-        .ok_or(io::Error::other("Indicá la carpeta local con --data."))?
-        .join("orquestrator-rust");
-    if demo {
-        path.push("demo");
-    }
-    Ok(path)
 }
 
 fn owner_token(data: &Path) -> io::Result<String> {
@@ -576,6 +617,7 @@ async fn spawn_provider(bin: &Path, data: &Path) -> io::Result<(OpenCode, Child)
         .env("OPENCODE_SERVER_PASSWORD",password)
         .env("OPENCODE_SERVER_USERNAME","opencode")
         .env_remove("OPENAI_API_KEY")
+        .env_remove("ORQUESTOR_PARENT_TOKEN")
         .env("XDG_DATA_HOME",home.join("data"))
         .env("XDG_CONFIG_HOME",home.join("config"))
         .env("XDG_STATE_HOME",home.join("state"))
@@ -599,19 +641,6 @@ async fn spawn_provider(bin: &Path, data: &Path) -> io::Result<(OpenCode, Child)
     Ok((client, child))
 }
 
-fn browser(url: &str) {
-    let child = if cfg!(windows) {
-        std::process::Command::new("explorer.exe").arg(url).spawn()
-    } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(url).spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(url).spawn()
-    };
-    if let Err(error) = child {
-        eprintln!("Abrí la dirección en el navegador: {error}");
-    }
-}
-
 #[tokio::main]
 async fn main() {
     if let Err(error) = serve().await {
@@ -622,6 +651,7 @@ async fn main() {
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
+    let default_update_dir = args.data.is_none().then(|| data_path(false)).transpose()?;
     let data = fs::canonicalize({
         let directory = match args.data {
             Some(path) => path,
@@ -670,6 +700,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         db,
         provider,
         owner,
+        parent_token: std::env::var("ORQUESTOR_PARENT_TOKEN").ok(),
+        update_dir: default_update_dir.unwrap_or_else(|| data.clone()),
         control: Mutex::new(Control {
             active: HashMap::new(),
             link: Link::Idle,
@@ -682,13 +714,15 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         "Panel: {address}\nToken del panel: {}\nDejá esta ventana abierta mientras usás el chat.",
         app.owner
     );
-    if !args.no_browser {
-        browser(&address);
+    if !args.no_browser
+        && let Err(error) = open_url(&address)
+    {
+        eprintln!("Abrí el panel en el navegador: {error}");
     }
     let stop = app.shutdown.clone();
     axum::serve(listener, router(app.clone()))
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            tokio::select! { _ = shutdown_signal() => {}, _ = stop.cancelled() => {} }
             stop.cancel();
         })
         .await?;

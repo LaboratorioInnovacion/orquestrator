@@ -49,3 +49,34 @@ En Linux los datos se guardan bajo `XDG_DATA_HOME` o `~/.local/share/orquestrato
 - Las ejecuciones tienen un tiempo máximo y nunca se reenvían automáticamente después de una interrupción. El daemon cierra el OpenCode que inició durante un apagado ordenado. Un servidor OpenCode externo conserva su propio ciclo de vida.
 - El motor de proyectos admite planes manuales o propuestos por el modelo, ejecución por dependencias y revisión humana de entregas. El mantenimiento de VPS, Engram, la TUI y Tauri quedan para fases posteriores. El prototipo usa su propia base SQLite.
 - El flujo de Codex requiere que OpenCode llegue a `auth.openai.com` y `chatgpt.com`, y que autorices la cuenta desde el navegador. El entorno Cloud de prueba bloquea esos dominios. Las pruebas de autorización usan un proveedor simulado sin credenciales reales.
+
+## TUI y escritorio
+
+El mismo ZIP incorpora `orquestrator-tui` y `orquestrator-desktop`. El escritorio usa Tauri y el terminal usa Ratatui. Ambos reutilizan la API local, el token y el historial del daemon. Conservá juntos los ejecutables del ZIP. En Windows, los accesos **Probar-TUI.cmd** y **Probar-Desktop.cmd** abren la demo sin cuenta. La interfaz normal usa el puerto 3300; las otras interfaces en demo, el 3301. La demo también puede adjuntarse al daemon que ya levantaste en el mismo puerto y modo.
+
+El escritorio presenta la lista de sesiones, la conversación y el compositor, con una paleta de comandos que se abre con **Ctrl+P**. La TUI abre con un compositor centrado y muestra un panel de contexto en terminales anchas. Ambas comparten acciones de sesión y modelo. En la TUI tenés **Ctrl+N** para sesión nueva, **Ctrl+O** para sesiones, **Ctrl+T** para modelos y **Esc** para cancelar la ejecución activa. Desde la paleta podés vincular Codex y abrir la página de autorización en el navegador.
+
+Se tomó como referencia la [pantalla inicial, el tema de la TUI y la distribución de escritorio de OpenCode 1.19.6](https://github.com/anomalyco/opencode/tree/v1.19.6/packages). La identidad visual dice Orquestrator. Las vistas de proyectos y planes están disponibles en el escritorio y en el panel web.
+
+En Linux instalá WebKitGTK 4.1 para ejecutar el escritorio. Para compilarlo necesitás los paquetes de desarrollo de GTK y WebKitGTK que aparecen en el workflow. La TUI y el panel web pueden usarse por separado.
+
+### Actualización del escritorio por LAN
+
+El botón **Buscar actualización** consulta un manifiesto en la red local y ofrece **Instalar** si existe una versión más reciente. Desde ese diálogo, **Configurar servidor** permite ingresar la URL del manifiesto y la clave pública. La app los guarda en `desktop-update.json` dentro de la carpeta de datos. Ejemplo para Windows, en `%LOCALAPPDATA%\orquestrator-rust`:
+
+```json
+{
+  "endpoint": "http://192.168.1.20:8400/latest.json",
+  "public_key": "PEGAR_CLAVE_PUBLICA_DEL_FIRMANTE"
+}
+```
+
+Usá una dirección IPv4 privada, IPv6 ULA o loopback. El instalador se descarga del mismo origen que el manifiesto; el cliente rechaza redirecciones y exige una firma válida que incluya la versión. La clave privada permanece con el firmante y nunca se coloca en el cliente o el servidor HTTP.
+
+Para publicar una actualización para Windows, prepará `desktop/package-sidecars` con `orquestrator-rust.exe`, `orquestrator-tui.exe`, `opencode.exe` y `OPENCODE-LICENSE.txt`. Aumentá la versión del escritorio, configurá la clave de firma de Tauri y compilá el instalador desde `rust-mvp/desktop`:
+
+```powershell
+cargo tauri build --config tauri.lan-windows.conf.json
+```
+
+Serví en la LAN el instalador NSIS firmado y el manifiesto estático de Tauri con la versión y la firma del archivo. Para Linux, el formato de actualización es AppImage. El ZIP portátil de CI incluye el cliente; el feed y la clave pública se configuran en tu red. [Formato, firma y publicación de actualizaciones en Tauri](https://v2.tauri.app/plugin/updater/)

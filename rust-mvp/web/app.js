@@ -1,6 +1,7 @@
 import { setupProjects } from './projects.js';
 
 const $ = id => document.getElementById(id);
+const desktop = document.body.classList.contains('desktop');
 let token = '';
 let session = '';
 let generation = 0;
@@ -10,7 +11,7 @@ let deviceTimer;
 let currentRun;
 let sending = false;
 
-async function api(path, body) {
+export async function api(path, body) {
   const response = await fetch('/api' + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {Authorization: 'Bearer ' + token, ...(body === undefined ? {} : {'Content-Type':'application/json'})},
@@ -95,6 +96,12 @@ async function list() {
     return li;
   }));
   if (!session && items.length) await open(items[0]);
+  else if (!session && desktop) {
+    document.body.classList.add('desktop-home');
+    $('session-title').textContent = 'orquestrator';
+    $('thread').hidden = false;
+    syncButtons();
+  }
 }
 
 function message(role, text) {
@@ -124,6 +131,7 @@ async function open(item) {
   streaming?.abort();
   const view = ++generation;
   session = item.id;
+  document.body.classList.remove('desktop-home');
   currentRun = undefined;
   sending = false;
   $('prompt').value = '';
@@ -273,13 +281,22 @@ $('model-form').onsubmit = async event => {
 };
 $('compose').onsubmit = async event => {
   event.preventDefault();
-  if (!session || !activeSettings?.selected || sending || currentRun) return;
+  if ((!session && !desktop) || !activeSettings?.selected || sending || currentRun) return;
   const prompt = $('prompt').value.trim();
   if (!prompt) return;
   const view = generation;
   sending = true;
   syncButtons();
   try {
+    if (!session && desktop) {
+      const created = await api('/sessions', {title:[...prompt].slice(0,48).join('')});
+      if (view !== generation) return;
+      session = created.id;
+      document.body.classList.remove('desktop-home');
+      $('session-title').textContent = created.title;
+      await list();
+      if (view !== generation) return;
+    }
     const response = await api('/sessions/'+session+'/runs', {prompt});
     if (view !== generation) return;
     event.target.reset();
@@ -296,3 +313,9 @@ $('cancel').onclick = async () => {
   catch (error) { note(error.message); }
   finally { $('cancel').disabled = false; }
 };
+
+if (document.body.classList.contains('desktop') && typeof window.orquestratorDesktopToken === 'string') {
+  $('token').value = window.orquestratorDesktopToken;
+  delete window.orquestratorDesktopToken;
+  $('login-form').requestSubmit();
+}

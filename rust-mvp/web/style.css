@@ -59,3 +59,48 @@ summary { cursor:pointer; }
 .project-task pre { overflow-wrap:anywhere; white-space:pre-wrap; }
 .project-task .actions { margin-top:12px; }
 .project-task .actions input { flex:1 1 160px; width:auto; }
+
+.desktop { background:#0a0a0a; color:#eeeeee; font-family:system-ui,sans-serif; }
+.desktop .top { min-height:47px; padding:6px 16px; gap:12px; border-color:#282828; background:#141414; }
+.desktop .top strong { font-family:monospace; font-size:1.05rem; letter-spacing:-.05em; }
+.desktop .top #logout { margin-left:0; }
+.desktop #desktop-commands { margin-left:auto; }
+.desktop .top button, .desktop aside button, .desktop #workspace-nav button, .desktop .secondary {
+  background:#1e1e1e; color:#dedede; border:1px solid #323232; border-radius:5px; padding:5px 9px;
+}
+.desktop button { background:#fab283; color:#1e1613; border-radius:6px; }
+.desktop .top span, .desktop p, .desktop label { color:#a5a5a5; }
+.desktop main { max-width:none; padding:0; }
+.desktop #notice { margin:0; padding:0 16px; }
+.desktop #notice:not(:empty) { padding-top:8px; }
+.desktop #workspace-nav { background:#141414; min-height:42px; align-items:center; padding:5px 10px; margin:0; border-bottom:1px solid #282828; }
+.desktop #workspace-nav button[aria-pressed=true], .desktop aside button[aria-current] { background:#282828; border-color:#484848; }
+.desktop .workspace { gap:0; grid-template-columns:minmax(205px, 250px) minmax(0, 1fr); min-height:calc(100vh - 94px); }
+.desktop aside { background:#141414; border-radius:0; border-width:0 1px 0 0; border-color:#282828; padding:14px 12px; }
+.desktop aside h2 { font-size:.85rem; font-weight:600; }
+.desktop aside button { text-align:left; margin-bottom:3px; }
+.desktop aside input, .desktop .chat input, .desktop textarea, .desktop select { background:#141414; border-color:#484848; color:#eee; }
+.desktop .chat { background:#0a0a0a; border:0; border-radius:0; padding:18px clamp(16px,4vw,60px); }
+.desktop .chat #session-title { font-size:1.25rem; }
+.desktop .chat #thread, .desktop .chat details, .desktop .chat #session-title { max-width:790px; margin-left:auto; margin-right:auto; }
+.desktop #compose { position:sticky; bottom:12px; background:#141414; border:1px solid #484848; border-radius:10px; padding:12px; }
+.desktop #compose textarea { border:0; padding:8px 0; }
+.desktop .message { background:#141414; border-color:#282828; border-radius:7px; }
+.desktop .message.user { background:#1e1e1e; border-color:#323232; }
+.desktop .message p { color:#e5e5e5; }
+.desktop .project-task, .desktop .task-fields, .desktop details { border-color:#323232; }
+.desktop .login { background:#141414; border-color:#282828; }
+.desktop-palette { background:#1e1e1e; color:#eee; border:1px solid #484848; border-radius:10px; padding:16px; width:min(480px,calc(100% - 32px)); }
+.desktop-palette::backdrop { background:#0009; }
+.desktop-palette button { margin-right:6px; }
+.desktop-palette li button { background:#1e1e1e; color:#eee; border:1px solid transparent; }
+.desktop-palette li button[aria-selected=true] { background:#282828; border-color:#484848; }
+.desktop-palette kbd { float:right; color:#a5a5a5; }
+@media (max-width:740px) {
+  .desktop .workspace { grid-template-columns:1fr; }
+  .desktop aside { border-width:0 0 1px; }
+  .desktop .top #desktop-commands, .desktop .top #desktop-update { font-size:.8rem; }
+}
+
+.desktop-home .chat #session-title { font-family:monospace; text-align:center; font-size:2.1rem; color:#fab283; margin-top:clamp(44px,16vh,180px); }
+.desktop-home #compose { position:static; }
