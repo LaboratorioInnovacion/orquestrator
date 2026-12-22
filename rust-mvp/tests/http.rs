@@ -16,7 +16,15 @@ struct Daemon {
 
 impl Daemon {
     fn start(data: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"))
+        Self::start_with_profile(data, None)
+    }
+
+    fn start_with_profile(data: &Path, profile: Option<&Path>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"));
+        if let Some(profile) = profile {
+            command.arg("--profile").arg(profile);
+        }
+        let mut child = command
             .args(["--demo", "--no-browser", "--port", "0", "--data"])
             .arg(data)
             .stdout(Stdio::piped())
@@ -410,4 +418,177 @@ async fn draft_can_be_reopened_edited_and_published_without_dispatching_tasks() 
         s["tasks"][0]["state"] == "review"
     })
     .await;
+}
+
+#[tokio::test]
+async fn memory_is_redacted_indexed_and_scoped_and_profiles_remain_versioned() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let project_shape = json!({"title":"Memoria de laboratorio","objective":"Documentar el inventario Mercurio","tasks":[
+        {"key":"resumen","role":"researcher","instruction":"Describí el inventario Mercurio."}
+    ]});
+    let first = daemon.post("/api/projects", project_shape.clone()).await;
+    let second = daemon.post("/api/projects", project_shape.clone()).await;
+    let path = format!("/api/projects/{}", first["id"].as_str().unwrap());
+    let other = format!("/api/projects/{}", second["id"].as_str().unwrap());
+    let base = format!("{path}/memory");
+    let input = json!({"kind":"fact","title":"Inventario Mercurio","content":"El informe utiliza el catálogo de 37 piezas. ORCHESTRATOR_TOKEN=demo-literal-oculto","tags":["catalogo","sk-000000000000000000"]});
+    let preview = daemon.post(&format!("{base}/preview"), input.clone()).await;
+    assert_eq!(preview["redactions"], 2);
+    assert!(!preview.to_string().contains("demo-literal-oculto"));
+    let item = daemon.post(&base, input).await;
+    assert!(!item.to_string().contains("demo-literal-oculto"));
+    assert_eq!(item["tags"][1], "[REDACTADO]");
+    let id = item["id"].as_str().unwrap();
+    let hits: Value = daemon
+        .get(&format!("{base}?q=catalogo"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(hits[0]["id"], id);
+    assert!(hits[0].get("content").is_none());
+    assert_eq!(
+        daemon
+            .get(&format!("{base}?q=literal"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        daemon
+            .get(&format!("{other}/memory?q=Mercurio"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let foreign = daemon
+        .client
+        .get(format!("{}{other}/memory/{id}", daemon.base))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+
+    daemon
+        .post(&format!("{path}/active"), json!({"active":true}))
+        .await;
+    daemon
+        .post(&format!("{other}/active"), json!({"active":true}))
+        .await;
+    let a = wait_project(&daemon, &path, |entry| {
+        entry["tasks"][0]["state"] == "review"
+    })
+    .await;
+    let b = wait_project(&daemon, &other, |entry| {
+        entry["tasks"][0]["state"] == "review"
+    })
+    .await;
+    let run = a["tasks"][0]["runs"][0]["id"].as_str().unwrap();
+    let foreign_run = b["tasks"][0]["runs"][0]["id"].as_str().unwrap();
+    let snapshot: Value = daemon
+        .get(&format!("/api/runs/{run}/profile"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(snapshot["version"], "1.0.0");
+    assert_eq!(snapshot["hash"].as_str().unwrap().len(), 64);
+    assert_eq!(snapshot["memory_ids"], json!([id]));
+    let foreign_snapshot: Value = daemon
+        .get(&format!("/api/runs/{foreign_run}/profile"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(foreign_snapshot["memory_ids"], json!([]));
+    let detail: Value = daemon
+        .get(&format!("/api/runs/{run}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        detail["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("catálogo de 37 piezas")
+    );
+
+    let edit=daemon.post(&format!("{base}/{id}"),json!({"kind":"decision","title":"Inventario Mercurio","content":"La entrega usa un listado revisado.","tags":[]})).await;
+    assert_eq!(edit["kind"], "decision");
+    assert_eq!(
+        daemon
+            .get(&format!("{base}?q=catalogo"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        daemon
+            .get(&format!("{base}?q=revisado"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()[0]["id"],
+        id
+    );
+
+    let profile = directory.path().join("perfil.toml");
+    std::fs::write(&profile,"name = \"lector-proyecto\"\nversion = \"2.0.0\"\nmission = \"Revisá la documentación.\"\n[memory]\nread = false\nmax_observations = 2\n").unwrap();
+    drop(daemon);
+    let reopened = Daemon::start_with_profile(directory.path(), Some(&profile));
+    let prior: Value = reopened
+        .get(&format!("/api/runs/{run}/profile"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(prior, snapshot);
+    let old = a["tasks"][0]["runs"][0]["id"].as_str().unwrap();
+    reopened
+        .post(
+            &format!("{path}/tasks/resumen/review"),
+            json!({"run":old,"decision":"revise","note":"Revisá el resultado."}),
+        )
+        .await;
+    let next = wait_project(&reopened, &path, |entry| {
+        entry["tasks"][0]["state"] == "review"
+            && entry["tasks"][0]["runs"].as_array().unwrap().len() == 2
+    })
+    .await;
+    let next_run = next["tasks"][0]["runs"][1]["id"].as_str().unwrap();
+    let current: Value = reopened
+        .get(&format!("/api/runs/{next_run}/profile"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(current["version"], "2.0.0");
+    assert_eq!(current["memory_ids"], json!([]));
+
+    let deleted = reopened
+        .client
+        .delete(format!("{}{base}/{id}", reopened.base))
+        .bearer_auth(&reopened.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert_eq!(
+        reopened
+            .get(&format!("{base}?q=revisado"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
 }

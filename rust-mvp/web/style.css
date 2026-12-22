@@ -104,3 +104,12 @@ summary { cursor:pointer; }
 
 .desktop-home .chat #session-title { font-family:monospace; text-align:center; font-size:2.1rem; color:#fab283; margin-top:clamp(44px,16vh,180px); }
 .desktop-home #compose { position:static; }
+
+.project-memory { margin-top:18px; padding:12px; border:1px solid #354259; border-radius:10px; }
+.project-memory summary { margin-bottom:8px; }
+.project-memory form { margin-top:8px; }
+.project-memory .actions input { flex:1 1 170px; width:auto; }
+.project-memory #memory-form label { margin-top:8px; }
+.project-memory #memory-form button { margin-top:8px; }
+.project-memory li p { margin:0 0 10px; overflow-wrap:anywhere; }
+.project-memory pre { white-space:pre-wrap; overflow-wrap:anywhere; }

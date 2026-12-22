@@ -1,6 +1,8 @@
 mod db;
+mod memory;
 mod opencode;
 mod planning;
+mod profile;
 mod projects;
 
 use axum::{
@@ -54,6 +56,8 @@ struct Args {
     opencode_bin: Option<PathBuf>,
     #[arg(long)]
     no_browser: bool,
+    #[arg(long, env = "ORQUESTOR_PROFILE")]
+    profile: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -88,6 +92,7 @@ struct Control {
 struct App {
     db: Db,
     provider: Provider,
+    profile: profile::Profile,
     owner: String,
     parent_token: Option<String>,
     update_dir: PathBuf,
@@ -431,6 +436,14 @@ async fn run(
     control.active.remove(&id);
 }
 
+async fn run_profile(
+    State(app): State<Arc<App>>,
+    RoutePath(id): RoutePath<String>,
+) -> Api<Json<Option<db::memory::ProfileSnapshot>>> {
+    app.db.run(&id)?.ok_or_else(missing)?;
+    Ok(Json(app.db.profile_snapshot(&id)?))
+}
+
 async fn get_run(
     State(app): State<Arc<App>>,
     RoutePath(id): RoutePath<String>,
@@ -538,6 +551,7 @@ fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .merge(projects::routes())
         .merge(planning::routes())
+        .merge(memory::routes())
         .route("/interface", get(interface))
         .route(
             "/desktop/update-config",
@@ -550,6 +564,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/sessions", get(sessions).post(create))
         .route("/sessions/{id}/runs", get(history).post(start_run))
         .route("/runs/{id}", get(get_run))
+        .route("/runs/{id}/profile", get(run_profile))
         .route("/runs/{id}/events", get(events))
         .route("/runs/{id}/cancel", post(cancel))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
@@ -561,6 +576,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/desktop.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/desktop.js")) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
         .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
+        .route("/memory.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/memory.js")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))
         .route("/health", get(|| async { Json(json!({"status":"alive"})) }))
         .nest("/api", api)
@@ -651,6 +667,7 @@ async fn main() {
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
+    let profile = profile::Profile::load(args.profile.as_deref())?;
     let default_update_dir = args.data.is_none().then(|| data_path(false)).transpose()?;
     let data = fs::canonicalize({
         let directory = match args.data {
@@ -699,6 +716,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let app = Arc::new(App {
         db,
         provider,
+        profile,
         owner,
         parent_token: std::env::var("ORQUESTOR_PARENT_TOKEN").ok(),
         update_dir: default_update_dir.unwrap_or_else(|| data.clone()),

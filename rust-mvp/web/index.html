@@ -84,6 +84,40 @@
             <button id="project-toggle" type="button"></button>
             <button id="project-refresh" type="button" class="secondary">Actualizar estado</button>
           </div>
+          <details id="project-memory" class="project-memory">
+            <summary>Memoria del proyecto</summary>
+            <form id="memory-search">
+              <label for="memory-query">Buscar observaciones</label>
+              <div class="actions">
+                <input id="memory-query" maxlength="240" type="search">
+                <button type="submit">Buscar</button>
+                <button id="memory-new" type="button" class="secondary">Nueva observación</button>
+              </div>
+            </form>
+            <p id="memory-status" role="status"></p>
+            <ul id="memory-results" aria-label="Observaciones guardadas"></ul>
+            <form id="memory-form" hidden>
+              <label for="memory-kind">Tipo</label>
+              <select id="memory-kind">
+                <option value="fact">Hecho</option><option value="decision">Decisión</option>
+                <option value="bug">Incidencia</option><option value="preference">Preferencia</option>
+                <option value="handoff">Traspaso</option>
+              </select>
+              <label for="memory-title">Título de la observación</label>
+              <input id="memory-title" maxlength="200" required>
+              <label for="memory-content">Observación</label>
+              <textarea id="memory-content" rows="3" maxlength="8000" required></textarea>
+              <label for="memory-tags">Etiquetas separadas por comas</label>
+              <input id="memory-tags">
+              <div class="actions">
+                <button id="memory-preview" type="button" class="secondary">Previsualizar</button>
+                <button id="memory-save" type="submit" disabled>Guardar observación</button>
+                <button id="memory-delete" type="button" class="secondary" hidden>Eliminar observación</button>
+                <button id="memory-cancel" type="button" class="secondary">Cerrar editor</button>
+              </div>
+              <pre id="memory-preview-output" aria-label="Vista previa redactada" hidden></pre>
+            </form>
+          </details>
           <div id="project-tasks"></div>
         </div>
       </section>

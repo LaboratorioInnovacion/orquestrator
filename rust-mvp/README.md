@@ -29,6 +29,14 @@ El borrador queda en SQLite. Si se cancela o el modelo devuelve un plan inválid
 
 También podés definir hasta 20 tareas propias con sus dependencias. El daemon valida el grafo, inicia hasta cuatro ejecuciones simultáneas compartidas con el chat y admite hasta tres intentos por tarea. Pausar el plan detiene el inicio de tareas nuevas. Una tarea fallida, interrumpida o cancelada puede reintentarse desde el panel. En modo real, las tareas usan el modelo elegido en Chat para generar entregas de texto.
 
+## Memoria y perfil de proyecto
+
+En un proyecto, abrí **Memoria del proyecto → Nueva observación**. Cargá un hecho, decisión, incidencia, preferencia o traspaso. **Previsualizar** muestra el resultado de la redacción de credenciales de formatos comunes antes de guardar. Podés buscar por título, contenido o etiqueta y abrir un resultado para editarlo o eliminarlo. La búsqueda devuelve extractos del proyecto seleccionado.
+
+Las tareas pueden recuperar observaciones relevantes del mismo proyecto. En el detalle del intento figura el nombre y la versión del perfil, junto con la cantidad de observaciones consultadas. El historial del intento conserva el contexto que se usó. Cuando elegís Codex, las observaciones recuperadas forman parte del contexto enviado al modelo.
+
+El perfil incluido es `lector-proyecto` 1.0.0 y admite hasta cuatro observaciones por ejecución. Para probar un perfil propio, copiá [el TOML de referencia](profiles/lector-proyecto.toml), cambiá la versión y arrancá el daemon con `--profile RUTA`. También podés configurar `ORQUESTOR_PROFILE`. `memory.read = false` desactiva la recuperación automática para las ejecuciones nuevas. Cada intento conserva su propia política registrada.
+
 ## Linux y desarrollo
 
 El artefacto **orquestrator-rust-linux-x64** incluye `orquestrator-rust` y `opencode`. Marcá ambos como ejecutables si el programa de extracción no conserva los permisos. Desde el repositorio también podés compilar con Rust estable.
@@ -47,7 +55,7 @@ En Linux los datos se guardan bajo `XDG_DATA_HOME` o `~/.local/share/orquestrato
 - La demo prueba chat, streaming, cancelación y reapertura.
 - OpenCode maneja la credencial de Codex. El daemon crea una sesión temporal con herramientas nativas denegadas, y guarda mensajes y eventos por conversación. Los modelos provienen del catálogo que expone OpenCode.
 - Las ejecuciones tienen un tiempo máximo y nunca se reenvían automáticamente después de una interrupción. El daemon cierra el OpenCode que inició durante un apagado ordenado. Un servidor OpenCode externo conserva su propio ciclo de vida.
-- El motor de proyectos admite planes manuales o propuestos por el modelo, ejecución por dependencias y revisión humana de entregas. La TUI de chat y el escritorio Tauri ya usan la base SQLite del daemon. La memoria nativa, los perfiles declarativos y el mantenimiento de VPS figuran en el [SDD de Rust](../docs/SDD-RUST.md).
+- El motor de proyectos admite planes manuales o propuestos por el modelo, ejecución por dependencias y revisión humana de entregas. La TUI de chat y el escritorio Tauri ya usan la base SQLite del daemon. La memoria de observaciones y el perfil de lectura siguen el [SDD de Rust](../docs/SDD-RUST.md).
 - El flujo de Codex requiere que OpenCode llegue a `auth.openai.com` y `chatgpt.com`, y que autorices la cuenta desde el navegador. El entorno Cloud de prueba bloquea esos dominios. Las pruebas de autorización usan un proveedor simulado sin credenciales reales.
 
 ## TUI y escritorio

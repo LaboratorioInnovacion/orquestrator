@@ -1,4 +1,5 @@
 pub mod drafts;
+pub mod memory;
 pub mod projects;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -63,6 +64,7 @@ impl Db {
             COMMIT;
         ")?;
         connection.execute_batch(include_str!("db/projects.sql"))?;
+        connection.execute_batch(include_str!("db/memory.sql"))?;
         Ok(Self(Mutex::new(connection)))
     }
 

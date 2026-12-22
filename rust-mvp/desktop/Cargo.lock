@@ -2590,13 +2590,17 @@ dependencies = [
  "fs2",
  "futures-util",
  "ratatui",
+ "regex",
  "reqwest 0.12.28",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "subtle",
  "tokio",
  "tokio-util",
+ "toml",
  "uuid",
 ]
 

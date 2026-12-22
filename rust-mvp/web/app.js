@@ -11,9 +11,9 @@ let deviceTimer;
 let currentRun;
 let sending = false;
 
-export async function api(path, body) {
+export async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const response = await fetch('/api' + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {Authorization: 'Bearer ' + token, ...(body === undefined ? {} : {'Content-Type':'application/json'})},
     body: body === undefined ? undefined : JSON.stringify(body)
   });

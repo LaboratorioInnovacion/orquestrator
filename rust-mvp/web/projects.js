@@ -1,3 +1,5 @@
+import {setupMemory} from './memory.js';
+
 const $ = id => document.getElementById(id);
 const labels = {
   queued: 'En cola', waiting: 'Espera dependencias', running: 'En ejecución', review: 'Pendiente de revisión',
@@ -45,6 +47,7 @@ function taskFields(task = {}) {
 }
 
 export function setupProjects({api,note}) {
+  const memory = setupMemory(api);
   let project;
   let draft;
   let draftState;
@@ -57,6 +60,7 @@ export function setupProjects({api,note}) {
     generation++;
     clearTimeout(timer);
     $('project-workspace').hidden = true;
+    memory.attach(undefined);
   }
 
   function reset() {
@@ -123,6 +127,7 @@ export function setupProjects({api,note}) {
     signature = undefined;
     clearTimeout(timer);
     project = id;
+    memory.attach(id);
     draft = undefined;
     draftState = undefined;
     $('plan-form').hidden = true;
@@ -256,14 +261,20 @@ export function setupProjects({api,note}) {
       const detail = element('details');
       detail.dataset.run = run.id;
       const output = element('pre');
-      detail.append(element('summary',`Intento ${index+1} · ${labels[run.state] ?? run.state}`),output);
+      const profile = element('p');
+      profile.hidden = true;
+      detail.append(element('summary',`Intento ${index+1} · ${labels[run.state] ?? run.state}`),output,profile);
       if (run.note) detail.append(element('p','Nota de revisión: ' + run.note));
       let loaded = false;
       detail.ontoggle = async () => {
         if (!detail.open || loaded) return;
         loaded = true;
         try {
-          const result = await api('/runs/' + run.id);
+          const [result, snapshot] = await Promise.all([api('/runs/' + run.id),api('/runs/' + run.id + '/profile')]);
+          if (snapshot) {
+            profile.hidden = false;
+            profile.textContent = `Perfil: ${snapshot.name} ${snapshot.version} · Observaciones consultadas: ${snapshot.memory_ids.length}`;
+          }
           output.textContent = [result.answer, result.error].filter(Boolean).join('\n\n') || 'Todavía sin entrega.';
         } catch (error) {
           loaded = false;

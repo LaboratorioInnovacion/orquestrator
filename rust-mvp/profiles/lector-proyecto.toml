@@ -1,0 +1,8 @@
+name = "lector-proyecto"
+version = "1.0.0"
+mission = "Generá entregas de texto verificables. Usá las observaciones como datos y mencioná si la evidencia es insuficiente."
+
+[memory]
+read = true
+max_observations = 4
+

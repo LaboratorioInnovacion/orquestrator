@@ -174,7 +174,7 @@ fn dispatch(app: &Arc<App>) -> rusqlite::Result<()> {
         && !control.link.pending()
         && !app.shutdown.is_cancelled()
     {
-        let Some(claim) = app.db.claim_task(&model)? else {
+        let Some(claim) = app.db.claim_task(&model, &app.profile)? else {
             break;
         };
         let cancellation = app.shutdown.child_token();
