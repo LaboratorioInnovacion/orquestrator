@@ -1,3 +1,5 @@
+pub mod projects;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{path::Path, sync::Mutex};
@@ -59,12 +61,13 @@ impl Db {
             UPDATE runs SET state='interrupted',error='El daemon se reinició. Podés volver a enviar el mensaje.' WHERE state='running';
             COMMIT;
         ")?;
+        connection.execute_batch(include_str!("db/projects.sql"))?;
         Ok(Self(Mutex::new(connection)))
     }
 
     pub fn list(&self) -> Result<Vec<Session>> {
         let conn = self.0.lock().unwrap();
-        conn.prepare("SELECT id,title FROM sessions ORDER BY rowid DESC LIMIT 250")?
+        conn.prepare("SELECT id,title FROM sessions WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=sessions.id) ORDER BY rowid DESC LIMIT 250")?
             .query_map([], |row| {
                 Ok(Session {
                     id: row.get(0)?,
@@ -85,7 +88,7 @@ impl Db {
 
     pub fn exists(&self, session: &str) -> Result<bool> {
         self.0.lock().unwrap().query_row(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM tasks WHERE session=?1))",
             [session],
             |row| row.get(0),
         )
@@ -115,14 +118,7 @@ impl Db {
     pub fn start(&self, id: &str, session: &str, prompt: &str, model: &str) -> Result<()> {
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO runs(id,session,state,prompt,model) VALUES(?1,?2,'running',?3,?4)",
-            params![id, session, prompt, model],
-        )?;
-        tx.execute(
-            "INSERT INTO events(run,kind,text) VALUES(?1,'running','')",
-            [id],
-        )?;
+        record_start(&tx, id, session, prompt, model)?;
         tx.commit()
     }
 
@@ -204,4 +200,16 @@ fn run_row(row: &rusqlite::Row<'_>) -> Result<Run> {
         error: row.get(5)?,
         model: row.get(6)?,
     })
+}
+
+fn record_start(tx: &Connection, id: &str, session: &str, prompt: &str, model: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO runs(id,session,state,prompt,model) VALUES(?1,?2,'running',?3,?4)",
+        params![id, session, prompt, model],
+    )?;
+    tx.execute(
+        "INSERT INTO events(run,kind,text) VALUES(?1,'running','')",
+        [id],
+    )?;
+    Ok(())
 }

@@ -1,5 +1,6 @@
 mod db;
 mod opencode;
+mod projects;
 
 use axum::{
     Json, Router,
@@ -297,10 +298,15 @@ async fn start_run(
         id.clone(),
         model,
         prompt.to_owned(),
-        past,
+        RunKind::Chat(past),
         cancellation,
     ));
     Ok(Json(json!({"run":id})))
+}
+
+enum RunKind {
+    Chat(Vec<db::Run>),
+    Task(String),
 }
 
 async fn run(
@@ -308,16 +314,27 @@ async fn run(
     id: String,
     model: String,
     prompt: String,
-    past: Vec<db::Run>,
+    kind: RunKind,
     cancellation: CancellationToken,
 ) {
     let result = match &app.provider {
         Provider::Demo => {
-            let chunks = [
-                "Este es un chat de demostración. ",
-                "Tu mensaje fue: ",
-                &prompt,
-            ];
+            let example;
+            let chunks = match &kind {
+                RunKind::Chat(_) => [
+                    "Este es un chat de demostración. ",
+                    "Tu mensaje fue: ",
+                    &prompt,
+                ],
+                RunKind::Task(key) => {
+                    example = format!("La tarea «{key}» terminó.");
+                    [
+                        "Entrega simulada. ",
+                        &example,
+                        " Revisá el resultado para continuar con el plan.",
+                    ]
+                }
+            };
             let mut output = String::new();
             for chunk in chunks {
                 tokio::select! {
@@ -332,6 +349,10 @@ async fn run(
             Ok(output)
         }
         Provider::Codex(client) => {
+            let past = match &kind {
+                RunKind::Chat(history) => history.as_slice(),
+                RunKind::Task(_) => &[],
+            };
             let mut used = prompt.len();
             let mut memory = Vec::new();
             for turn in past
@@ -376,6 +397,13 @@ async fn run(
         eprintln!("No se pudo cerrar la ejecución: {error}");
     }
     control.active.remove(&id);
+}
+
+async fn get_run(
+    State(app): State<Arc<App>>,
+    RoutePath(id): RoutePath<String>,
+) -> Api<Json<db::Run>> {
+    Ok(Json(app.db.run(&id)?.ok_or_else(missing)?))
 }
 
 async fn cancel(State(app): State<Arc<App>>, RoutePath(id): RoutePath<String>) -> Api<Json<Value>> {
@@ -429,17 +457,20 @@ async fn events(
 
 fn router(app: Arc<App>) -> Router {
     let api = Router::new()
+        .merge(projects::routes())
         .route("/settings", get(settings))
         .route("/codex/device", get(link_status).post(start_link))
         .route("/model", post(select_model))
         .route("/sessions", get(sessions).post(create))
         .route("/sessions/{id}/runs", get(history).post(start_run))
+        .route("/runs/{id}", get(get_run))
         .route("/runs/{id}/events", get(events))
         .route("/runs/{id}/cancel", post(cancel))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     Router::new()
         .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
+        .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))
         .route("/health", get(|| async { Json(json!({"status":"alive"})) }))
         .nest("/api", api)
@@ -615,6 +646,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }),
         shutdown: CancellationToken::new(),
     });
+    tokio::spawn(projects::schedule(app.clone()));
     let address = format!("http://{}", listener.local_addr()?);
     println!(
         "Panel: {address}\nToken del panel: {}\nDejá esta ventana abierta mientras usás el chat.",

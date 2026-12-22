@@ -11,6 +11,15 @@ Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exito
 
 El ZIP incluye OpenCode 1.19.6. Los datos se guardan en `%LOCALAPPDATA%\orquestrator-rust` y la demo usa una subcarpeta. El daemon escucha solo en loopback en el puerto 3300. Podés elegir otro puerto con `--port`. Mantené la ventana abierta mientras usás el chat. Para un cierre ordenado, presioná Ctrl+C.
 
+## Ejecutar un plan de ejemplo
+
+1. Abrí **Proyectos → Nuevo proyecto → Cargar ejemplo** y guardá el plan.
+2. Pulsá **Activar plan**. Las tareas de inventario y criterios pueden avanzar al mismo tiempo.
+3. Revisá las dos entregas. Si pedís una corrección, el próximo intento recibe la nota y la entrega anterior. **Aprobar entrega** habilita las tareas que dependen de ese resultado.
+4. Revisá el informe final. El plan, los intentos y las revisiones quedan guardados para consultarlos al reabrir el panel.
+
+También podés definir hasta 20 tareas propias con sus dependencias. El daemon valida el grafo, inicia hasta cuatro ejecuciones simultáneas compartidas con el chat y admite hasta tres intentos por tarea. Pausar el plan detiene el inicio de tareas nuevas. Una tarea fallida, interrumpida o cancelada puede reintentarse desde el panel. En modo real, las tareas usan el modelo elegido en Chat para generar entregas de texto.
+
 ## Linux y desarrollo
 
 El artefacto **orquestrator-rust-linux-x64** incluye `orquestrator-rust` y `opencode`. Marcá ambos como ejecutables si el programa de extracción no conserva los permisos. Desde el repositorio también podés compilar con Rust estable.
@@ -29,5 +38,5 @@ En Linux los datos se guardan bajo `XDG_DATA_HOME` o `~/.local/share/orquestrato
 - La demo prueba chat, streaming, cancelación y reapertura.
 - OpenCode maneja la credencial de Codex. El daemon crea una sesión temporal con herramientas nativas denegadas, y guarda mensajes y eventos por conversación. Los modelos provienen del catálogo que expone OpenCode.
 - Las ejecuciones tienen un tiempo máximo y nunca se reenvían automáticamente después de una interrupción. El daemon cierra el OpenCode que inició durante un apagado ordenado. Un servidor OpenCode externo conserva su propio ciclo de vida.
-- El motor de agentes, el mantenimiento de VPS, Engram, la TUI y Tauri quedan para fases posteriores de la migración. El prototipo usa su propia base SQLite y todavía no importa los datos de TypeScript.
+- El motor de proyectos admite planes manuales, ejecución por dependencias y revisión humana de entregas. La planificación automática, el mantenimiento de VPS, Engram, la TUI y Tauri quedan para fases posteriores. El prototipo usa su propia base SQLite.
 - El flujo de Codex requiere que OpenCode llegue a `auth.openai.com` y `chatgpt.com`, y que autorices la cuenta desde el navegador. El entorno Cloud de prueba bloquea esos dominios. Las pruebas de autorización usan un proveedor simulado sin credenciales reales.

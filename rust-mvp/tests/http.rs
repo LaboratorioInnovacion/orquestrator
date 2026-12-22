@@ -54,7 +54,7 @@ impl Daemon {
             .unwrap()
     }
 
-    async fn post(&self, path: &str, value: Value) -> Value {
+    async fn request(&self, path: &str, value: Value) -> reqwest::Response {
         self.client
             .post(format!("{}{path}", self.base))
             .bearer_auth(&self.token)
@@ -62,6 +62,11 @@ impl Daemon {
             .send()
             .await
             .unwrap()
+    }
+
+    async fn post(&self, path: &str, value: Value) -> Value {
+        self.request(path, value)
+            .await
             .error_for_status()
             .unwrap()
             .json()
@@ -145,4 +150,163 @@ async fn preserves_history_and_replays_events_after_restart() {
     );
     assert_eq!(history[1]["state"], "cancelled");
     assert_eq!(history[2]["state"], "interrupted");
+}
+
+async fn wait_project(daemon: &Daemon, path: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..90 {
+        let snapshot: Value = daemon.get(path).await.json().await.unwrap();
+        if ready(&snapshot) {
+            return snapshot;
+        }
+        tokio::time::sleep(Duration::from_millis(65)).await;
+    }
+    panic!(
+        "El proyecto no alcanzó los estados esperados: {}",
+        daemon.get(path).await.text().await.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn project_dependencies_need_approval_and_corrections_preserve_attempts() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let invalid = json!({"title":"Ciclo","objective":"Comprobar el plan","tasks":[
+        {"key":"a","role":"executor","instruction":"A","depends_on":["b"]},
+        {"key":"b","role":"executor","instruction":"B","depends_on":["a"]}
+    ]});
+    assert_eq!(
+        daemon.request("/api/projects", invalid).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let project = daemon.post("/api/projects",json!({"title":"Informe","objective":"Armar un informe de ejemplo","tasks":[
+        {"key":"fuentes","role":"researcher","instruction":"Reuní fuentes"},
+        {"key":"inventario","role":"researcher","instruction":"Prepará el inventario"},
+        {"key":"conclusiones","role":"reviewer","instruction":"Revisá las dos entregas", "depends_on":["fuentes","inventario"]}
+    ]})).await;
+    let path = format!("/api/projects/{}", project["id"].as_str().unwrap());
+    let initial: Value = daemon.get(&path).await.json().await.unwrap();
+    assert_eq!(initial["project"]["active"], false);
+    assert_eq!(initial["tasks"][2]["state"], "waiting");
+    assert_eq!(
+        daemon
+            .get("/api/sessions")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+
+    daemon
+        .post(&format!("{path}/active"), json!({"active":true}))
+        .await;
+    wait_project(&daemon, &path, |s| {
+        s["tasks"][0]["state"] == "running" && s["tasks"][1]["state"] == "running"
+    })
+    .await;
+    let review = wait_project(&daemon, &path, |s| {
+        s["tasks"][0]["state"] == "review" && s["tasks"][1]["state"] == "review"
+    })
+    .await;
+    assert_eq!(review["tasks"][2]["state"], "waiting");
+    let source = review["tasks"][0]["runs"][0]["id"].as_str().unwrap();
+    let inputs = review["tasks"][1]["runs"][0]["id"].as_str().unwrap();
+    let source_review = format!("{path}/tasks/fuentes/review");
+    let inputs_review = format!("{path}/tasks/inventario/review");
+    daemon
+        .post(&source_review, json!({"run":source,"decision":"approve"}))
+        .await;
+    assert_eq!(
+        daemon
+            .request(&source_review, json!({"run":source,"decision":"approve"}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let input_run: Value = daemon
+        .get(&format!("/api/runs/{inputs}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let hidden = format!(
+        "/api/sessions/{}/runs",
+        input_run["session"].as_str().unwrap()
+    );
+    assert_eq!(
+        daemon
+            .request(&hidden, json!({"prompt":"Intento ajeno al plan"}))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    daemon
+        .post(&format!("{path}/active"), json!({"active":false}))
+        .await;
+    daemon
+        .post(
+            &inputs_review,
+            json!({"run":inputs,"decision":"revise","note":"Agregá fechas."}),
+        )
+        .await;
+    let paused: Value = daemon.get(&path).await.json().await.unwrap();
+    assert_eq!(paused["tasks"][1]["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(paused["tasks"][2]["state"], "waiting");
+    daemon
+        .post(&format!("{path}/active"), json!({"active":true}))
+        .await;
+    let corrected = wait_project(&daemon, &path, |s| {
+        s["tasks"][1]["state"] == "review" && s["tasks"][1]["runs"].as_array().unwrap().len() == 2
+    })
+    .await;
+    let next = corrected["tasks"][1]["runs"][1]["id"].as_str().unwrap();
+    let next_run: Value = daemon
+        .get(&format!("/api/runs/{next}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        next_run["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Agregá fechas.")
+    );
+    assert_eq!(corrected["tasks"][1]["runs"][0]["decision"], "revise");
+    assert_eq!(corrected["tasks"][2]["state"], "waiting");
+    daemon
+        .post(&inputs_review, json!({"run":next,"decision":"approve"}))
+        .await;
+    let dependent = wait_project(&daemon, &path, |s| s["tasks"][2]["state"] == "review").await;
+    let finish = dependent["tasks"][2]["runs"][0]["id"].as_str().unwrap();
+    let delivery: Value = daemon
+        .get(&format!("/api/runs/{finish}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let prompt = delivery["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("La tarea «fuentes» terminó.")
+            && prompt.contains("La tarea «inventario» terminó.")
+    );
+    daemon
+        .post(
+            &format!("{path}/tasks/conclusiones/review"),
+            json!({"run":finish,"decision":"approve"}),
+        )
+        .await;
+
+    drop(daemon);
+    let reopened = Daemon::start(directory.path());
+    let saved: Value = reopened.get(&path).await.json().await.unwrap();
+    assert!(
+        saved["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task["state"] == "approved")
+    );
+    assert_eq!(saved["tasks"][1]["runs"][0]["note"], "Agregá fechas.");
 }

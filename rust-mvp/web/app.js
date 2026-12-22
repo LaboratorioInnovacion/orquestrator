@@ -1,3 +1,5 @@
+import { setupProjects } from './projects.js';
+
 const $ = id => document.getElementById(id);
 let token = '';
 let session = '';
@@ -20,6 +22,19 @@ async function api(path, body) {
 }
 
 const note = text => { $('notice').textContent = text; };
+const projects = setupProjects({api, note});
+$('show-chat').onclick = () => {
+  projects.hide();
+  $('workspace').hidden = false;
+  $('show-chat').setAttribute('aria-pressed','true');
+  $('show-projects').setAttribute('aria-pressed','false');
+};
+$('show-projects').onclick = () => {
+  $('workspace').hidden = true;
+  $('show-chat').setAttribute('aria-pressed','false');
+  $('show-projects').setAttribute('aria-pressed','true');
+  void projects.show().catch(error => note(error.message));
+};
 function syncButtons() {
   $('send').disabled = sending || !!currentRun || !activeSettings?.selected;
   $('cancel').hidden = !currentRun;
@@ -202,7 +217,8 @@ $('login-form').onsubmit = async event => {
     await settings();
     await list();
     $('login').hidden = true;
-    $('workspace').hidden = false;
+    $('show-chat').click();
+    $('workspace-nav').hidden = false;
     $('logout').hidden = false;
     event.target.reset();
     note('');
@@ -214,6 +230,8 @@ $('login-form').onsubmit = async event => {
 
 $('logout').onclick = () => {
   token = '';
+  projects.reset();
+  $('workspace-nav').hidden = true;
   session = '';
   generation++;
   clearTimeout(deviceTimer);

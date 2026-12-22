@@ -42,3 +42,20 @@ summary { cursor:pointer; }
   #sessions { max-height:150px; overflow:auto; }
   aside, .chat { padding:14px; }
 }
+
+#workspace-nav { display:flex; gap:8px; margin-bottom:14px; }
+#workspace-nav button[aria-pressed="false"] { background:#26354b; color:#e9f0fd; }
+.task-fields { min-width:0; border:1px solid #354259; border-radius:10px; margin:15px 0; padding:12px; }
+.task-fields label { margin:8px 0; }
+.task-fields textarea { min-height:62px; }
+.project-task { margin-top:16px; padding:14px; border:1px solid #354259; border-radius:10px; overflow-wrap:anywhere; }
+.project-task p { margin:8px 0; }
+.task-heading { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.task-heading h2 { margin:0; }
+.state-tag { color:#c7d4e9; background:#26354b; border-radius:6px; padding:3px 8px; font-size:.85rem; }
+.state-tag[data-state="approved"] { color:#b5efdc; background:#214237; }
+.state-tag[data-state="review"] { color:#f3d8a8; background:#493a2c; }
+.project-task details { margin:8px 0; border-bottom:0; padding-bottom:0; }
+.project-task pre { overflow-wrap:anywhere; white-space:pre-wrap; }
+.project-task .actions { margin-top:12px; }
+.project-task .actions input { flex:1 1 160px; width:auto; }

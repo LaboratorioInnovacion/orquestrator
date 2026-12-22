@@ -11,11 +11,15 @@
   <header class="top"><strong>Orquestrator</strong><span id="provider-label"></span><button type="button" id="logout" hidden>Cerrar sesión</button></header>
   <main>
     <section id="login" class="login">
-      <h1>Chat de Orquestrator</h1>
+      <h1>Orquestrator</h1>
       <p>Usá el token que aparece en la ventana del daemon.</p>
       <form id="login-form"><label for="token">Token del panel</label><input id="token" type="password" required autocomplete="off"><button>Entrar</button></form>
     </section>
     <p id="notice" role="status"></p>
+    <nav id="workspace-nav" aria-label="Secciones" hidden>
+      <button id="show-chat" type="button" aria-pressed="true">Chat</button>
+      <button id="show-projects" type="button" aria-pressed="false">Proyectos</button>
+    </nav>
     <div id="workspace" class="workspace" hidden>
       <aside>
         <h2>Conversaciones</h2>
@@ -40,6 +44,37 @@
           <form id="compose"><label for="prompt">Tu mensaje</label><textarea id="prompt" rows="3" maxlength="12000" required></textarea>
             <div class="actions"><button id="send">Enviar</button><button id="cancel" class="secondary" type="button" hidden>Cancelar ejecución</button></div>
           </form>
+        </div>
+      </section>
+    </div>
+    <div id="project-workspace" class="workspace" hidden>
+      <aside>
+        <h2>Proyectos</h2>
+        <ul id="project-list" aria-label="Proyectos guardados"></ul>
+        <button id="new-project" type="button">Nuevo proyecto</button>
+      </aside>
+      <section class="chat">
+        <form id="plan-form" hidden>
+          <h1>Nuevo plan</h1>
+          <label for="project-title">Nombre del proyecto</label>
+          <input id="project-title" maxlength="120" required>
+          <label for="objective">Objetivo</label>
+          <textarea id="objective" rows="2" required></textarea>
+          <div id="task-fields"></div>
+          <div class="actions">
+            <button id="add-task" type="button" class="secondary">Añadir tarea</button>
+            <button id="example-plan" type="button" class="secondary">Cargar ejemplo</button>
+            <button type="submit">Guardar plan</button>
+          </div>
+        </form>
+        <div id="project-view" hidden>
+          <h1 id="project-heading"></h1>
+          <p id="project-objective"></p>
+          <div class="actions">
+            <button id="project-toggle" type="button"></button>
+            <button id="project-refresh" type="button" class="secondary">Actualizar estado</button>
+          </div>
+          <div id="project-tasks"></div>
         </div>
       </section>
     </div>
