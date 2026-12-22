@@ -1,4 +1,5 @@
 let token='',projectId=null;
+let vpsPatching = false;
 const $=id=>document.getElementById(id);
 const status=message=>{$('status').textContent=message;};
 async function api(path,body){const response=await fetch(`/api/v1${path}`,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});const data=await response.json();if(!response.ok)throw new Error(data.message??data.error??'Solicitud rechazada');return data;}
@@ -6,7 +7,7 @@ function action(label,fn){const button=document.createElement('button');button.t
 async function refresh(){const {projects}=await api('/projects');$('projects').replaceChildren(...projects.map(project=>{const li=document.createElement('li');li.append(action(`${project.name} · ${project.paused?'pausado':'activo'}`,()=>openProject(project.id)));return li;}));}
 async function openProject(id){projectId=id;const snapshot=await api(`/projects/${id}`);$('project-name').textContent=snapshot.project.name;$('budget').textContent=`Tokens: ${snapshot.project.consumed} consumidos · ${snapshot.project.reserved} reservados · límite ${snapshot.project.token_limit}`;$('controls').hidden=false;$('tasks').replaceChildren(...snapshot.tasks.map(task=>{const div=document.createElement('div');div.className='task';const title=document.createElement('h3');title.textContent=`${task.key} · ${task.role}`;const state=document.createElement('p');state.className='state';state.textContent=task.status;div.append(title,state,action('Ver intentos y entregas',()=>detail(task.id,div)));if(task.status==='waiting_input')div.append(action('Responder pregunta',async()=>{const detail=await api(`/tasks/${task.id}`);const question=detail.messages.filter(m=>m.type==='question').at(-1)?.content??'Información necesaria';const content=prompt(question);if(!content)return;await api(`/tasks/${task.id}/input`,{version:task.version,content});await openProject(id);}));if(task.status==='reviewing'){div.append(action('Aceptar entrega',async()=>{const evidence=prompt('Evidencia de cumplimiento de los criterios:');if(!evidence)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'accept',evidence});await openProject(id);}),action('Pedir corrección',async()=>{const defect=prompt('Defecto concreto a corregir:');if(!defect)return;await api(`/tasks/${task.id}/review`,{version:task.version,decision:'reject',evidence:defect,defects:[defect]});await openProject(id);}));}if(!['completed','cancelled'].includes(task.status))div.append(action('Cancelar tarea y descendientes',async()=>{await api(`/tasks/${task.id}/cancel`,{version:task.version});await openProject(id);}));if(['failed','needs_reconciliation','cancelled','blocked'].includes(task.status))div.append(action('Reintentar tras comprobar efectos',async()=>{const evidence=prompt('Describe cómo comprobaste los efectos del intento anterior:');if(!evidence)return;await api(`/tasks/${task.id}/retry`,{version:task.version,reconciled:true,evidence});await openProject(id);}));return div;}));const {events}=await api(`/events?projectId=${id}&cursor=0`);$('events').replaceChildren(...events.map(event=>{const li=document.createElement('li');li.textContent=`${new Date(event.occurred_at).toLocaleString()} · ${event.type} · ${event.task_id??'proyecto'}`;return li;}));}
 async function detail(id,div){div.querySelector('.detail')?.remove();const result=await api(`/tasks/${id}`);const box=document.createElement('div');box.className='detail';for(const artifact of result.artifacts)box.append(action(`Descargar ${artifact.name}`,async()=>{const response=await fetch(`/api/v1/artifacts/${artifact.id}`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error('Descarga rechazada');const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=artifact.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}));for(const approval of result.approvals.filter(a=>a.status==='pending')){const pre=document.createElement('pre');pre.textContent=JSON.stringify(approval.action,null,2);box.append(pre,...['approved','denied'].map(decision=>action(decision==='approved'?'Aprobar acción exacta':'Denegar',async()=>{await api(`/approvals/${approval.id}/resolve`,{version:approval.version,actionHash:approval.action_hash,decision});await openProject(projectId);})));}const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.attempts.map(({number,status,model,usage,usage_estimated,error})=>({number,status,model,usage,usage_estimated,error})),null,2);box.append(pre);div.append(box);}
-$('login').onsubmit=async event=>{event.preventDefault();token=new FormData(event.target).get('token');try{await refresh();$('vps').hidden=!(await api('/capabilities')).features.vpsReport;$('auth').hidden=true;$('workspace').hidden=false;event.target.reset();status('Conectado.');if(!$('vps').hidden)startVpsReports();}catch(error){token='';status(error.message);}};
+$('login').onsubmit=async event=>{event.preventDefault();token=new FormData(event.target).get('token');try{await refresh();const {features}=await api('/capabilities');$('vps').hidden=!features.vpsReport;vpsPatching=features.vpsPatches;$('auth').hidden=true;$('workspace').hidden=false;event.target.reset();status('Conectado.');if(!$('vps').hidden)startVpsReports();}catch(error){token='';status(error.message);}};
 $('create').onsubmit=async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));try{const result=await api('/requests',{...data,tokenLimit:Number(data.tokenLimit),source:'web',externalId:crypto.randomUUID()});await refresh();await openProject(result.projectId);event.target.reset();}catch(error){status(error.message);}};
 $('plan').onsubmit=async event=>{event.preventDefault();try{if(!projectId)throw new Error('Selecciona un proyecto.');await api(`/projects/${projectId}/plans`,JSON.parse(new FormData(event.target).get('definition')));await openProject(projectId);status('Plan guardado.');}catch(error){status(error.message);}};
 for(const cmd of ['pause','resume'])$(''+cmd).onclick=()=>api(`/projects/${projectId}/${cmd}`,{}).then(()=>openProject(projectId)).catch(error=>status(error.message));
@@ -55,6 +56,7 @@ function startVpsReports() {
 
 function stopVpsReports() {
   clearInterval(vpsTimer);
+  closePatchPanel();
   vpsRequest?.abort();
   vpsVoiceEnabled = false;
   vpsAudioRequest?.abort();
@@ -116,6 +118,9 @@ async function refreshVpsReport(force = false) {
     append('p', (report.stale ? 'Informe desactualizado · ' : '') + report.startedAt);
     for (const [host, entry] of Object.entries(report.hosts)) {
       append('h3', host);
+      if (vpsPatching && entry.policy === 'manual') {
+        box.append(action('Revisar parches de ' + host, () => openPatchPanel(host)));
+      }
       if (entry.error) { append('p', entry.error); continue; }
       const r = entry.result;
       append('p', [r.os, r.mode === 'patch' ? 'Mantenimiento' : 'Solo consulta',
@@ -158,4 +163,88 @@ async function refreshVpsReport(force = false) {
   } finally {
     vpsRequest = undefined;
   }
+}
+
+let patchPanelRevision = 0;
+let patchTimer;
+
+function closePatchPanel() {
+  patchPanelRevision++;
+  clearTimeout(patchTimer);
+  $('vps-patches').replaceChildren();
+  $('vps-patches').hidden = true;
+}
+
+async function openPatchPanel(host) {
+  closePatchPanel();
+  const revision = patchPanelRevision;
+  const box = $('vps-patches');
+  box.hidden = false;
+  const header = document.createElement('h3');
+  header.textContent = 'Parches de ' + host;
+  const content = document.createElement('div');
+  content.setAttribute('aria-live', 'polite');
+  box.append(header, action('Cerrar', closePatchPanel), content);
+  const current = () => revision === patchPanelRevision && !!token;
+  let busy = false;
+
+  async function update(path, body) {
+    if (busy || !current()) return;
+    busy = true;
+    for (const button of content.querySelectorAll('button')) button.disabled = true;
+    try {
+      const {job} = await api(path, body);
+      if (current()) render(job);
+    } catch (error) {
+      if (current()) {
+        content.textContent = error.message;
+        content.append(action('Volver a consultar', () => openPatchPanel(host)));
+      }
+    } finally { busy = false; }
+  }
+
+  function render(job) {
+    const labels = {
+      simulating: 'Simulando con APT…',
+      applying: 'Aplicando y verificando las versiones aprobadas…',
+      ready: 'Revisá las versiones antes de aprobar.',
+      empty: 'La simulación no encontró actualizaciones aplicables.',
+      blocked: 'APT requiere cambios adicionales. Revisá este servidor antes de continuar.',
+      changed: 'Los paquetes disponibles cambiaron. Generá otra simulación.',
+      disabled: 'Este VPS tiene deshabilitada la instalación de parches.',
+      applied: 'Versiones aprobadas instaladas y verificadas.',
+      unknown: 'Resultado sin confirmar. Revisá el VPS antes de iniciar otra operación.',
+      failed: 'La simulación falló. Consultá el registro del agente.'
+    };
+    content.textContent = job ? labels[job.state] ?? job.state : 'Sin simulación para este servidor.';
+    if (job?.result?.packages?.length) {
+      const list = document.createElement('ul');
+      for (const item of job.result.packages) {
+        const row = document.createElement('li');
+        row.textContent = item.package + ' · ' + item.installed + ' → ' + item.security;
+        list.append(row);
+      }
+      content.append(list);
+    }
+    if (job?.state === 'applied') {
+      const pending = document.createElement('p');
+      pending.textContent = `${job.verification.pending.length} parches siguen pendientes tras la verificación.`;
+      content.append(pending);
+    }
+    if (job?.verification?.rebootRequired) {
+      const reboot = document.createElement('p');
+      reboot.textContent = 'El servidor informa que requiere un reinicio.';
+      content.append(reboot);
+    }
+    if (job && ['simulating', 'applying'].includes(job.state)) {
+      patchTimer = setTimeout(() => void update('/vps/patches/' + job.id), 2000);
+      return;
+    }
+    if (job?.state === 'ready' && Date.now() < job.expiresAt * 1000) {
+      content.append(action('Aprobar e instalar estas versiones', () =>
+        update('/vps/patches/' + job.id + '/approve', {fingerprint: job.result.fingerprint})));
+    }
+    content.append(action('Simular actualizaciones', () => update('/vps/patches', {host})));
+  }
+  await update('/vps/patches/recent/' + encodeURIComponent(host));
 }

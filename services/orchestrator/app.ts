@@ -1,3 +1,4 @@
+import { registerVpsPatches } from './vps-patches.ts';
 import { registerVps } from './vps.ts';
 import Fastify from 'fastify';
 import { timingSafeEqual, createHash } from 'node:crypto';
@@ -23,6 +24,8 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
     }
   });
   if (process.env.VPS_REPORT_DIR) registerVps(app, process.env.VPS_REPORT_DIR);
+  const patchSocket = process.env.VPS_PATCH_SOCKET;
+  if (patchSocket) registerVpsPatches(app, patchSocket);
   app.get('/api/v1/health/live', async () => ({ status: 'alive' }));
   app.get('/api/v1/health/ready', async (_request, reply) => {
     let database = false;
@@ -33,7 +36,7 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
   });
   app.get('/api/v1/capabilities', async () => ({
     engine: 'orquestrator-native', planValidation: true, persistence: !!store, dispatch: !!store && runtimeEnabled,
-    features: { conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
+    features: { vpsPatches: !!patchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
       vpsReport: !!process.env.VPS_REPORT_DIR, remoteNodes: false, acp: false, multimedia: false, automaticFallback: false },

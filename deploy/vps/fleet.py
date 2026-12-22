@@ -99,18 +99,23 @@ def validate(hosts):
     if not isinstance(hosts, dict) or not hosts:
         raise ValueError('invalid inventory')
     for name, mode in hosts.items():
-        if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}', name) or mode not in ('check', 'patch'):
+        if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}', name) or mode not in ('check', 'patch', 'manual'):
             raise ValueError('invalid host or policy')
     return hosts
 
 
-def run_node(name, mode):
+def run_node(name, mode, fingerprint=None):
     args = (['/usr/bin/sudo', '-n', '/usr/local/sbin/orquestrator-node', mode] if name == 'local' else
             ['/usr/bin/ssh', '-F', str(ROOT / 'ssh_config'), '-oBatchMode=yes',
              '-oStrictHostKeyChecking=yes', '-oConnectTimeout=15', '-oClearAllForwardings=yes',
-             '-oForwardAgent=no', '-oRequestTTY=no', name, mode])
-    out = subprocess.run(args, timeout=1800, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+             '-oForwardAgent=no', '-oRequestTTY=no', '-oServerAliveInterval=20',
+             '-oServerAliveCountMax=3', name, mode])
+    options = {'input': (fingerprint + '\n').encode()} if fingerprint is not None else {'stdin': subprocess.DEVNULL}
+    timeout = None if mode == 'apply-reviewed' else 1800
+    out = subprocess.run(args, timeout=timeout, check=True, capture_output=True, **options)
     report = json.loads(out.stdout)
+    if mode in ('preview', 'apply-reviewed'):
+        return report
     if report['mode'] != mode or not isinstance(report['pending'], list) or any(
             not isinstance(pkg, dict) or not all(isinstance(pkg.get(key), str)
                                                 for key in ('package', 'installed', 'security'))
@@ -128,7 +133,7 @@ def collect(hosts):
             report['feeds'][url] = dict(error='Fuente no disponible')
     suspended = False
     for name, policy in validate(hosts).items():
-        mode = 'check' if suspended else policy
+        mode = 'check' if suspended or policy == 'manual' else policy
         try:
             result = run_node(name, mode)
             report['hosts'][name] = dict(result=result, policy=policy)
@@ -145,7 +150,14 @@ def publish(report, target):
     with tempfile.NamedTemporaryFile('w', dir=target.parent, delete=False) as f:
         json.dump(report, f, ensure_ascii=False)
         os.fchmod(f.fileno(), 0o640)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(f.name, target)
+    directory = os.open(target.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 if __name__ == '__main__':

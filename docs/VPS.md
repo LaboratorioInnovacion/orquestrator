@@ -75,3 +75,22 @@ Instalá el agente desde una copia del repositorio en el VPS principal mediante 
 El temporizador del agente funciona con el panel cerrado. Al iniciar sesión, el panel carga el último informe y busca uno nuevo cada minuto mientras está abierto. Si hay parches pendientes, muestra una solicitud en texto para revisarlos y aplicarlos. La app genera el mismo mensaje en español con eSpeak NG, incluido en la imagen. Para una ejecución sin contenedor, instalá el paquete espeak-ng en el sistema que ejecuta Node.js.
 
 El botón **Escuchar aviso** reproduce el mensaje. **Activar avisos por voz** habilita también la lectura de avisos nuevos durante la sesión, cuando el navegador permite reproducir audio. La voz requiere que el panel permanezca abierto y autenticado. La reproducción es una notificación. La aplicación de parches sigue la política por servidor.
+
+## Simular y aprobar desde el panel
+
+Actualizá el agente principal y cada satélite con `sudo sh deploy/vps/install.sh primary` o `sudo sh deploy/vps/install.sh satellite`, respectivamente. Si el agente de parches ya estaba instalado, reinicialo con `sudo systemctl restart orquestrator-vps-patches.service` cuando esté inactivo. No detengas una instalación de APT en curso.
+
+1. En el inventario del principal, configurá `"manual"` para los VPS que quieras aprobar desde el panel. El ciclo diario los sigue revisando sin instalar. Autorizá la instalación en cada equipo mediante el archivo local `/etc/orquestrator-vps/allow-security-updates`.
+2. Levantá el panel con los dos complementos. El de acciones agrega acceso al socket local del agente. La configuración SSH, sudo y las claves permanecen en el host.
+
+   ```sh
+   docker compose -f compose.yaml -f deploy/vps/compose.vps.yaml -f deploy/vps/compose.vps-actions.yaml up -d --build
+   ```
+
+3. Generá un informe nuevo con el servicio diario para que el panel muestre los cambios de inventario. En **Seguridad de los VPS**, abrí **Revisar parches** para un equipo y pulsá **Simular actualizaciones**. Revisá las versiones antes de pulsar **Aprobar e instalar estas versiones**.
+
+La aprobación dura 30 minutos y se consume una vez. El agente vuelve a consultar APT y compara las versiones del plan en ese VPS antes de instalar. Solo aplica actualizaciones de seguridad a paquetes ya instalados, con descarga autenticada. Si el conjunto cambia o las dependencias exigen cambios adicionales, la operación se detiene. Los paquetes retenidos quedan fuera. La instalación normal puede reiniciar servicios y el resultado indica si Ubuntu recomienda un reinicio del equipo.
+
+El panel vuelve a consultar la operación hasta recibir su resultado. Podés reabrir la revisión para ver la última operación del servidor. Una operación interrumpida queda **sin confirmar** y requiere revisar el VPS antes de repetirla. Los registros se guardan en `/var/lib/orquestrator-vps-patches` del principal. El informe general se actualiza en la siguiente ronda. El resultado de la instalación muestra la verificación inmediata.
+
+El modo `patch` continúa aplicando actualizaciones según su programación. Elegí `manual` para que la instalación dependa de aprobación. Revisá también cualquier política de actualización administrada fuera del orquestador.

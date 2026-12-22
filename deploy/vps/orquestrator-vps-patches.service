@@ -1,0 +1,18 @@
+[Unit]
+Description=Orquestrator reviewed Ubuntu security patches
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=orchguard
+Group=orchguard
+RuntimeDirectory=orquestrator-vps-patches
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=orquestrator-vps-patches
+StateDirectoryMode=0750
+ExecStart=/usr/local/bin/orquestrator-vps-patches
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

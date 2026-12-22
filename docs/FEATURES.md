@@ -34,3 +34,5 @@ Los límites avanzados del documento original no se habilitan por analogía con 
 El mantenimiento de VPS Ubuntu es una capacidad específica de host, independiente de los nodos de ejecución general. Incluye consulta local y SSH restringido, boletines diarios, parches optativos y reporte en el panel. Se probó APT en Ubuntu 24.04 aislado. Quedan pendientes la validación en 22.04, SSH entre VPS reales y la consulta en vivo de los RSS desde el principal.
 
 Engram 3.8.0 guarda como memoria local los pedidos y las respuestas finales de nuevas ejecuciones con entrega. El agente consulta recuerdos recientes del mismo proyecto y los recibe como datos. SQLite conserva el historial operativo completo, incluso si Engram está temporalmente inaccesible.
+
+Los VPS con política manual pueden simular y aprobar versiones de parches desde el panel. El agente comprueba el plan bajo el bloqueo de APT antes de instalar y verifica las versiones resultantes. El historial de operaciones queda en el VPS principal. El flujo APT se probó en un Ubuntu 24.04 aislado.

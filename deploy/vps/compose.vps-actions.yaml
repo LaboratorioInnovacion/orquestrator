@@ -1,0 +1,11 @@
+services:
+  orchestrator:
+    environment:
+      VPS_PATCH_SOCKET: /run/vps-patches/control.sock
+    volumes:
+      - type: bind
+        source: /run/orquestrator-vps-patches
+        target: /run/vps-patches
+        read_only: true
+        bind:
+          create_host_path: false
