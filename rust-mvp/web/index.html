@@ -20,7 +20,35 @@
     <nav id="workspace-nav" aria-label="Secciones" hidden>
       <button id="show-chat" type="button" aria-pressed="true">Chat</button>
       <button id="show-projects" type="button" aria-pressed="false">Proyectos</button>
+      <button id="show-servers" type="button" aria-pressed="false">Servidores</button>
     </nav>
+    <div id="server-workspace" class="workspace" hidden>
+      <aside>
+        <h2>Servidores SSH</h2>
+        <button id="server-new" type="button">Añadir servidor</button>
+        <ul id="server-list" aria-label="Servidores guardados"></ul>
+      </aside>
+      <section class="chat">
+        <p id="server-notice" role="status"></p>
+        <form id="server-form" hidden>
+          <h1 id="server-heading">Añadir servidor</h1>
+          <label for="server-name">Nombre</label><input id="server-name" maxlength="100" required>
+          <label for="server-host">Nombre DNS o IP</label><input id="server-host" maxlength="253" required spellcheck="false">
+          <label for="server-port">Puerto SSH</label><input id="server-port" type="number" min="1" max="65535" value="22" required>
+          <label for="server-user">Usuario SSH</label><input id="server-user" maxlength="64" required spellcheck="false">
+          <label for="server-key">Clave pública de host</label>
+          <input id="server-key" required maxlength="4500" placeholder="ssh-ed25519 …" aria-describedby="server-key-help" spellcheck="false" autocomplete="off">
+          <small id="server-key-help">Pegá la clave pública obtenida de la consola de confianza del VPS. Para iniciar sesión, el daemon usa tu agente SSH o las claves locales.</small>
+          <label for="server-jump">Bastión</label><select id="server-jump"></select>
+          <div class="actions">
+            <button id="server-save" type="submit">Guardar servidor</button>
+            <button id="server-test" type="button" class="secondary" hidden>Probar conexión guardada</button>
+            <button id="server-remove" type="button" class="secondary" hidden>Eliminar servidor</button>
+          </div>
+          <p id="server-result" role="status"></p>
+        </form>
+      </section>
+    </div>
     <div id="workspace" class="workspace" hidden>
       <aside>
         <h2>Conversaciones</h2>

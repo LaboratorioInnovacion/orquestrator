@@ -4,6 +4,7 @@ mod opencode;
 mod planning;
 mod profile;
 mod projects;
+mod servers;
 
 use axum::{
     Json, Router,
@@ -97,6 +98,7 @@ struct App {
     parent_token: Option<String>,
     update_dir: PathBuf,
     control: Mutex<Control>,
+    server_tests: servers::ServerTests,
     shutdown: CancellationToken,
 }
 
@@ -556,6 +558,7 @@ fn router(app: Arc<App>) -> Router {
         .merge(projects::routes())
         .merge(planning::routes())
         .merge(memory::routes())
+        .merge(servers::routes())
         .route("/interface", get(interface))
         .route(
             "/desktop/update-config",
@@ -581,6 +584,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
         .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
         .route("/memory.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/memory.js")) }))
+        .route("/servers.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/servers.js")) }))
         .route("/summary.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/summary.js")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))
         .route("/health", get(|| async { Json(json!({"status":"alive"})) }))
@@ -729,6 +733,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             active: HashMap::new(),
             link: Link::Idle,
         }),
+        server_tests: servers::ServerTests::default(),
         shutdown: CancellationToken::new(),
     });
     tokio::spawn(projects::schedule(app.clone()));

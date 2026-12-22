@@ -19,6 +19,7 @@ OpenCode aporta el acceso a los modelos como proveedor externo opcional. El moto
 | Proveedor | Sesiones temporales de OpenCode con herramientas nativas denegadas. El usuario vincula Codex por código de dispositivo y selecciona un modelo. |
 | Actualización de escritorio | Búsqueda y confirmación desde el panel. Requiere un manifiesto en red local y paquetes firmados con la clave pública de confianza configurada en el cliente. |
 | Memoria y perfil | Observaciones editables por proyecto, FTS5 con extractos, redacción antes de guardar y un perfil TOML de lectura con política registrada por intento. |
+| Conexiones SSH | Inventario de servidores en web y Desktop, prueba manual con OpenSSH, clave de host explícita por servidor, bastión opcional y resultado persistido. |
 
 ## Arquitectura objetivo
 
@@ -48,16 +49,14 @@ Los procesos iniciados por el daemon pasan por un adaptador de plataforma. El MV
 
 El daemon conserva el estado por usuario en `%LOCALAPPDATA%\orquestrator-rust` en Windows y en `$XDG_DATA_HOME/orquestrator-rust` o `~/.local/share/orquestrator-rust` en Linux. Estas rutas siguen siendo las predeterminadas para mantener el acceso a la instalación existente. El usuario puede elegir otra ruta con `--data`. Una futura carpeta opcional `.orquestador/` en la raíz de un proyecto podrá alojar perfiles y políticas declarativas versionables. La base SQLite, las credenciales y el inventario personal pertenecen al daemon. En una instalación permanente, el daemon se podrá ejecutar bajo una cuenta de servicio con un directorio de datos propio.
 
-El panel **Servidores** administrará varias conexiones de VPS del usuario. Cada entrada tendrá un nombre, usuario, host, puerto, identidad SSH y, si corresponde, un bastión registrado. El daemon usará el cliente OpenSSH con verificación estricta de la identidad del servidor. La clave privada permanecerá bajo el control del sistema operativo o de `ssh-agent`. La conexión por bastión se hará desde el daemon con `ProxyJump` y verificación de ambas máquinas. El registro y las comprobaciones se limitarán a los destinos que el usuario dé de alta.
+El panel **Servidores** administra varias conexiones de VPS del usuario. Cada entrada tiene un nombre, usuario, host, puerto, clave pública de host y, si corresponde, un bastión registrado. El daemon usa OpenSSH con verificación estricta de la identidad del servidor. Las claves privadas permanecen bajo el control del sistema operativo o de `ssh-agent`. La conexión por bastión usa `ProxyJump` con verificación de ambas máquinas. El registro y las comprobaciones se limitan a los destinos que da de alta el usuario.
 
-El primer alcance funcional incluye alta, edición y prueba explícita de conexiones, con estado individual por VPS. Las comprobaciones de inventario de Ubuntu se podrán ejecutar en paralelo con un límite global y un trabajo activo por servidor. La instalación de parches requerirá una aprobación que identifique el servidor y los paquetes propuestos. El daemon ejecutará operaciones predeterminadas de mantenimiento y registrará el resultado por servidor. Los comandos remotos y los permisos quedan definidos en el daemon, fuera del texto que genera el modelo.
-
-Las conexiones y el agente de mantenimiento están pendientes de implementación.
+El panel admite alta, edición, eliminación y prueba explícita de conexiones, con estado individual por VPS, cuatro pruebas simultáneas y una activa por destino. Quedan pendientes las comprobaciones de inventario de paquetes de Ubuntu y el agente de mantenimiento. La instalación de parches requerirá una aprobación que identifique el servidor y los paquetes propuestos. El daemon ejecutará operaciones predeterminadas de mantenimiento y registrará el resultado por servidor. Los comandos remotos y los permisos quedan definidos en el daemon, fuera del texto que genera el modelo.
 
 ## Próximas entregas
 
 1. Completar la CLI de operación, los controles de ejecución y su auditoría.
 2. Incorporar adaptadores externos con sesión compartida, control de identidad y eventos de ingreso. Probar que dos canales recuperan el mismo historial con el mismo identificador.
-3. Implementar el panel de servidores y las comprobaciones de inventario por SSH. Incorporar después los avisos por texto y voz y el flujo de aprobación de parches.
+3. Añadir comprobaciones de paquetes de Ubuntu al panel de servidores. Incorporar después los avisos por texto y voz y el flujo de aprobación de parches.
 
 Las referencias de diseño son el control central de OpenClaw, el modelo de clientes y eventos de OpenCode, los perfiles de Gentle-AI y la memoria local de Engram. La bitácora de eventos y sus proyecciones siguen el patrón descrito en el SDD compacto aportado para orch-rs.

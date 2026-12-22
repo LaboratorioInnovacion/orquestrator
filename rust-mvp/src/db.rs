@@ -1,6 +1,7 @@
 pub mod drafts;
 pub mod memory;
 pub mod projects;
+pub mod servers;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -74,6 +75,7 @@ impl Db {
         ")?;
         connection.execute_batch(include_str!("db/projects.sql"))?;
         connection.execute_batch(include_str!("db/memory.sql"))?;
+        connection.execute_batch(include_str!("db/servers.sql"))?;
         Ok(Self(Mutex::new(connection)))
     }
 

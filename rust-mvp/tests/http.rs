@@ -429,6 +429,58 @@ async fn draft_can_be_reopened_edited_and_published_without_dispatching_tasks() 
 }
 
 #[tokio::test]
+async fn server_inventory_persists_and_restricts_bastions_to_a_single_hop() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let body = json!({"name":"Principal","host":"192.0.2.20","username":"ubuntu","port":22,
+        "host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestFixtureOnly000000000000000000000000"});
+    let first = daemon.post("/api/servers", body.clone()).await;
+    let mut second_body = body.clone();
+    second_body["name"] = json!("Interno");
+    second_body["host"] = json!("2001:db8::42");
+    second_body["jump"] = first["id"].clone();
+    let second = daemon.post("/api/servers", second_body.clone()).await;
+    let first_path = format!("/api/servers/{}", first["id"].as_str().unwrap());
+    let second_path = format!("/api/servers/{}", second["id"].as_str().unwrap());
+    let mut malformed = body.clone();
+    malformed["host"] = json!("example.com\nProxyCommand unexpected");
+    assert_eq!(
+        daemon.request("/api/servers", malformed).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut nested = second_body;
+    nested["jump"] = second["id"].clone();
+    assert_eq!(
+        daemon.request(&first_path, nested).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        daemon
+            .client
+            .delete(format!("{}{first_path}", daemon.base))
+            .bearer_auth(&daemon.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let probe = daemon.post(&format!("{second_path}/test"), json!({})).await;
+    assert_eq!(probe["last_test"], "demo");
+    assert!(probe["tested_at"].is_string());
+    drop(daemon);
+
+    let reopened = Daemon::start(directory.path());
+    let listed: Value = reopened.get("/api/servers").await.json().await.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+    assert_eq!(listed[0], probe);
+    reopened.post(&first_path, body).await;
+    let listed: Value = reopened.get("/api/servers").await.json().await.unwrap();
+    assert!(listed[0]["last_test"].is_null());
+    assert_eq!(listed[0]["jump"], first["id"]);
+}
+
+#[tokio::test]
 async fn session_summary_preserves_origin_and_stays_in_its_selected_project() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(directory.path());

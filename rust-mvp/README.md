@@ -12,6 +12,12 @@ Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exito
 
 El ZIP incluye OpenCode 1.19.6. Los datos se guardan en `%LOCALAPPDATA%\orquestrator-rust` y la demo usa una subcarpeta. El daemon escucha solo en loopback en el puerto 3300. Podés elegir otro puerto con `--port`. Mantené la ventana abierta mientras usás el chat. Para un cierre ordenado, presioná Ctrl+C.
 
+## Servidores SSH
+
+En **Servidores → Añadir servidor**, ingresá el nombre, dirección, puerto, usuario y la **clave pública de host** obtenida desde la consola de confianza de tu VPS. Para un servidor accesible mediante otro VPS, guardá primero el bastión como conexión directa y selecciónalo al configurar el servidor interno. Guardá y pulsá **Probar conexión guardada**. El último resultado queda asociado al servidor.
+
+La prueba usa el cliente OpenSSH del sistema y las identidades de `ssh-agent` o de la carpeta SSH local. En Windows activá la característica opcional **Cliente OpenSSH** si la app indica que falta. La clave pública de host se verifica tanto en el destino como en el bastión. Las claves privadas se mantienen en el equipo que ejecuta el daemon. La prueba en modo demo simula el resultado.
+
 ## Generar un plan desde un objetivo
 
 1. Abrí **Proyectos → Nuevo proyecto**, escribí el nombre y el objetivo, y pulsá **Generar borrador**.

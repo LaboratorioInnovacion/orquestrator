@@ -1,5 +1,6 @@
 import { setupProjects } from './projects.js';
 import { setupSummary } from './summary.js';
+import { setupServers } from './servers.js';
 
 const $ = id => document.getElementById(id);
 const desktop = document.body.classList.contains('desktop');
@@ -38,21 +39,34 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
 
 const note = text => { $('notice').textContent = text; };
 const summaries = setupSummary(api);
+const servers = setupServers(api);
 const projects = setupProjects({api, note, openSource: item => {
   $('show-chat').click();
   void open(item).then(() => { if (session === item.id) $('chat-summary').open = true; }).catch(error => note(error.message));
 }});
 $('show-chat').onclick = () => {
   projects.hide();
+  servers.hide();
   $('workspace').hidden = false;
   $('show-chat').setAttribute('aria-pressed','true');
   $('show-projects').setAttribute('aria-pressed','false');
+  $('show-servers').setAttribute('aria-pressed','false');
 };
 $('show-projects').onclick = () => {
+  servers.hide();
   $('workspace').hidden = true;
   $('show-chat').setAttribute('aria-pressed','false');
   $('show-projects').setAttribute('aria-pressed','true');
+  $('show-servers').setAttribute('aria-pressed','false');
   void projects.show().catch(error => note(error.message));
+};
+$('show-servers').onclick = () => {
+  projects.hide();
+  $('workspace').hidden = true;
+  $('show-chat').setAttribute('aria-pressed','false');
+  $('show-projects').setAttribute('aria-pressed','false');
+  $('show-servers').setAttribute('aria-pressed','true');
+  void servers.show();
 };
 function syncButtons() {
   const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
@@ -327,6 +341,7 @@ $('login-form').onsubmit = async event => {
 $('logout').onclick = () => {
   token = '';
   projects.reset();
+  servers.reset();
   $('workspace-nav').hidden = true;
   session = '';
   summaries.attach('');

@@ -113,3 +113,6 @@ summary { cursor:pointer; }
 .project-memory #memory-form button { margin-top:8px; }
 .project-memory li p { margin:0 0 10px; overflow-wrap:anywhere; }
 .project-memory pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+#server-form label, #server-form .actions { margin-top:12px; }
+#server-list { margin-top:12px; }
+#server-key-help { display:block; margin-top:6px; color:inherit; }
