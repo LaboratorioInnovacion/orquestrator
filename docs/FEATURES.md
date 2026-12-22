@@ -12,10 +12,10 @@ Esta matriz distingue implementación local de validación con un modelo real. E
 | Dependencias | Esperan aceptación; fallo bloquea descendientes | Fan-in/fan-out probados |
 | Revisión | Propietario registra evidencia/defectos; máximo 3 intentos | CAS por versión, decisiones concurrentes probadas |
 | Comunicación | Mensajes/handoffs correlacionados y preguntas al propietario | Handoff informa contexto; no reasigna por sí solo |
-| Contexto | Dependencias aceptadas, revisión, decisiones y mensajes | Límite de contexto y presupuesto; sin compactación automática |
+| Contexto | Dependencias aceptadas, revisión, decisiones y mensajes | Recorte automático por presupuesto sin alterar el historial SQLite |
 | Memoria | Proyecto, procedencia, revisiones, expiración y corrección | Sin índice vectorial ni memoria global de usuario |
 | Herramientas | Lectura/escritura de textos en DB, memoria, mensajes, planes | Sin filesystem host, shell, navegador ni plugins instalables |
-| Modelos | Chat Completions con tools, URL/modelo configurados en servidor | Contrato HTTP probado; proveedor real pendiente; sin fallback automático |
+| Modelos | Chat Completions con tools, URL/modelo configurados en servidor | Contrato HTTP y cambio de modelo ante 429 probados; inferencia con pesos reales pendiente |
 | Automatizaciones | Intervalos, pausa, deduplicación, skip de solapamientos | Sin calendario cron ni múltiples zonas de calendario |
 | Ingreso externo | Webhook HMAC/timestamp y pedido idempotente | Requiere secreto propio; proyecto empieza pausado |
 | Canales | Web y API propia | Telegram/email/etc. no implementados |

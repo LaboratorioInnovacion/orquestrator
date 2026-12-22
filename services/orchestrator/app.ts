@@ -8,7 +8,7 @@ import { registerRoutes } from './routes.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePlan } from '../../packages/contracts/plan.ts';
 
-export function buildApp({ token, logger = false, store, runtimeEnabled = false, conversationMemory = false, webhookSecret }: { token: string; logger?: boolean; store?: Store; runtimeEnabled?: boolean; conversationMemory?: boolean; webhookSecret?: string }) {
+export function buildApp({ token, logger = false, store, runtimeEnabled = false, conversationMemory = false, automaticFallback = false, webhookSecret }: { token: string; logger?: boolean; store?: Store; runtimeEnabled?: boolean; conversationMemory?: boolean; automaticFallback?: boolean; webhookSecret?: string }) {
   if (token.length < 32 || token.trim() !== token) throw new Error('ORCHESTRATOR_TOKEN requiere al menos 32 caracteres sin espacios exteriores.');
   const app = Fastify({
     logger: logger ? { redact: ['req.headers.authorization'], level: 'info' } : false,
@@ -39,7 +39,7 @@ export function buildApp({ token, logger = false, store, runtimeEnabled = false,
     features: { vpsPatches: !!patchSocket, conversationMemory, sessions: !!store, tools: !!store, memory: !!store, artifacts: !!store,
       approvals: !!store, review: !!store, events: !!store, tokenBudget: !!store,
       automations: !!store && runtimeEnabled, webhook: !!store && !!webhookSecret, monetaryBudget: false, browser: false, shell: false, externalChannels: false,
-      vpsReport: !!process.env.VPS_REPORT_DIR, remoteNodes: false, acp: false, multimedia: false, automaticFallback: false },
+      vpsReport: !!process.env.VPS_REPORT_DIR, remoteNodes: false, acp: false, multimedia: false, automaticFallback },
     openclaw: { required: false }, virtualOffice: { required: false }
   }));
   for (const [url, file, type] of [['/', 'index.html', 'text/html'], ['/panel.js', 'panel.js', 'text/javascript'], ['/panel.css', 'panel.css', 'text/css']]) {

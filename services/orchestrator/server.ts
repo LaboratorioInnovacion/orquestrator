@@ -12,11 +12,19 @@ const store = new Store(process.env.SQLITE_PATH || './data/orquestrator.sqlite')
 await store.migrate();
 const model=process.env.MODEL_NAME && process.env.MODEL_BASE_URL
   ?new ChatProvider(process.env.MODEL_NAME,process.env.MODEL_BASE_URL,process.env.MODEL_API_KEY??''):undefined;
+const fallbackName = process.env.MODEL_FALLBACK_NAME;
+const fallbackUrl = process.env.MODEL_FALLBACK_BASE_URL;
+if ((fallbackName || fallbackUrl || process.env.MODEL_FALLBACK_API_KEY) && (!model || !fallbackName || !fallbackUrl)) {
+  throw new Error('Configurar el modelo principal y completar MODEL_FALLBACK_NAME y MODEL_FALLBACK_BASE_URL.');
+}
+const fallback = fallbackName && fallbackUrl
+  ? new ChatProvider(fallbackName, fallbackUrl, process.env.MODEL_FALLBACK_API_KEY ?? '')
+  : undefined;
 const memory = process.env.ENGRAM_BINARY
   ? await startEngram(process.env.ENGRAM_BINARY, process.env.ENGRAM_DATA_DIR || './data/engram')
   : undefined;
-const worker = model ? new Worker(store, model, undefined, memory?.client) : undefined;
-const app=buildApp({token,logger:true,store,conversationMemory:!!memory,runtimeEnabled:!!worker,webhookSecret:process.env.WEBHOOK_SECRET});
+const worker = model ? new Worker(store, model, undefined, memory?.client, fallback) : undefined;
+const app=buildApp({token,logger:true,store,conversationMemory:!!memory,automaticFallback:!!fallback,runtimeEnabled:!!worker,webhookSecret:process.env.WEBHOOK_SECRET});
 app.addHook('onClose',async()=>{try { await worker?.stop(); } finally { await memory?.close(); await store.close(); }});
 for(const signal of ['SIGINT','SIGTERM'] as const) process.once(signal,()=>{void app.close().catch(()=>{process.exitCode=1;});});
 try {

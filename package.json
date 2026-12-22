@@ -15,7 +15,8 @@
     "test:integration": "node --import tsx --test tests/integration/*.test.ts",
     "licenses": "node scripts/check-licenses.mjs",
     "check": "npm run licenses && npm run typecheck && npm test",
-    "db:import": "tsx scripts/import-postgres.ts"
+    "db:import": "tsx scripts/import-postgres.ts",
+    "test:model": "tsx scripts/smoke-model.ts"
   },
   "dependencies": {
     "fastify": "^5.12.8",

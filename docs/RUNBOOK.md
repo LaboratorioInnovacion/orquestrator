@@ -8,6 +8,22 @@ Solo se publica loopback. Para acceso remoto usar túnel o el proxy privado exis
 
 `health/live` confirma el proceso. `health/ready` autenticado exige DB accesible y configuración de modelo; **no certifica que credenciales o cuota del proveedor funcionen**. Sin modelo, el panel/gestión persisten y el worker permanece apagado.
 
+## Modelos y continuidad de conversaciones
+
+Configurá `MODEL_BASE_URL` y `MODEL_NAME` para el proveedor principal. Un modelo autohospedado debe ofrecer una API compatible con Chat Completions y soportar llamadas a herramientas. Con la aplicación y el modelo ejecutados en el mismo equipo fuera de Compose, la URL puede ser `http://127.0.0.1:8080/v1`. Desde Compose usá una URL HTTPS alcanzable para el servidor de modelos si corre fuera del contenedor.
+
+Para tener respaldo, especificá también `MODEL_FALLBACK_BASE_URL`, `MODEL_FALLBACK_NAME` y, si corresponde, `MODEL_FALLBACK_API_KEY`. Ante HTTP 429 o una conexión rechazada antes de enviar la solicitud, el orquestador puede cambiar de proveedor una vez dentro del mismo intento y registra el motivo en `run.model_fallback`. El proveedor de respaldo recibe el contexto del proyecto, así que elegí un destino que esté autorizado a procesarlo. Los tiempos de espera, los cortes durante una respuesta y otros fallos ambiguos van a reconciliación.
+
+El contexto enviado al modelo se ajusta al saldo del intento. Conserva el objetivo y los criterios. Cuando hace falta recorta datos de contexto y resultados extensos de herramientas, y puede omitir intercambios antiguos. El último intercambio conserva juntas la llamada y su respuesta. El historial guardado en SQLite conserva todos los mensajes y los resultados originales. El recorte usa una estimación conservadora del tamaño del contexto.
+
+Con un servidor local y un modelo que admita herramientas en funcionamiento, ejecutá desde la raíz del repositorio
+
+```sh
+MODEL_BASE_URL=http://127.0.0.1:8080/v1 MODEL_NAME=tu-modelo npm run test:model
+```
+
+La prueba usa una base SQLite en memoria y verifica que el modelo llame a una herramienta, genere el archivo esperado y deje la tarea lista para revisión. La reserva de la prueba es de 16.000 tokens. Cualquier consumo corresponde al proveedor configurado explícitamente en el comando.
+
 ## Fallos y reconciliación
 
 Pausar proyecto impide claims nuevos. Cancelar una tarea propaga descendientes y aborta peticiones en proceso al siguiente tick. Abort/timeout no garantiza ausencia de consumo o efectos ya completados.

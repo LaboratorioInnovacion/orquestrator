@@ -18,7 +18,7 @@ Diseño vigente: [SDD 3.0](SDD.md). El SDD anterior se conserva como referencia 
 - Webhook firmado, deduplicación, eventos con cursor y SSE.
 - Panel web propio, API autenticada, CI, contenedor y procedimientos de backup/restauración.
 
-No están implementados shell, navegador de agentes, canales de mensajería, multimedia, ACP, nodos remotos, plugins dinámicos, RAG vectorial, cron con calendario, fallback de modelos ni presupuesto monetario. No se han probado inferencias con un proveedor real ni estabilidad de 24 h. Consultar [estado completo](docs/FEATURES.md).
+No están implementados shell, navegador de agentes, canales de mensajería, multimedia, ACP, nodos remotos, plugins dinámicos, RAG vectorial, cron con calendario ni presupuesto monetario. No se han probado inferencias con un proveedor real ni estabilidad de 24 h. Consultar [estado completo](docs/FEATURES.md).
 
 ## Arranque con Docker
 
@@ -26,7 +26,7 @@ No están implementados shell, navegador de agentes, canales de mensajería, mul
 cp .env.example .env
 ```
 
-Completar `ORCHESTRATOR_TOKEN` con un valor generado con `openssl rand -hex 32`. Configurar `MODEL_BASE_URL`, `MODEL_NAME` y, si corresponde, `MODEL_API_KEY` de un proveedor compatible con Chat Completions y herramientas. La URL base suele terminar en `/v1`. Usar HTTPS fuera de loopback.
+Completar `ORCHESTRATOR_TOKEN` con un valor generado con `openssl rand -hex 32`. Configurar `MODEL_BASE_URL`, `MODEL_NAME` y, si corresponde, `MODEL_API_KEY` de un proveedor compatible con Chat Completions y herramientas. La URL base suele terminar en `/v1`. Usar HTTPS fuera de loopback. El [runbook](docs/RUNBOOK.md#modelos-y-continuidad-de-conversaciones) describe el modelo de respaldo y la prueba con inferencia real.
 
 ```sh
 docker compose up --build -d
