@@ -349,6 +349,7 @@ fn ssh_config(
         "Host *\n",
         "  BatchMode yes\n",
         "  StrictHostKeyChecking yes\n",
+        "  CheckHostIP no\n",
         "  UserKnownHostsFile known_hosts\n",
         "  GlobalKnownHostsFile none\n",
         "  UpdateHostKeys no\n",
