@@ -446,6 +446,7 @@ $('login-form').onsubmit = async event => {
 };
 
 $('logout').onclick = () => {
+  if (!workbench.canLeave()) return;
   token = '';
   projects.reset();
   servers.reset();

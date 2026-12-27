@@ -12,6 +12,8 @@ La instalación requiere un contexto seguro, como `http://127.0.0.1:3300` para l
 
 En modo normal, abrí **Desarrollo** y elegí **Abrir terminal local**. Si indicás una ruta absoluta antes de abrirla, la terminal empieza en esa carpeta del equipo donde corre el daemon. **Git local** muestra rama, estado, cambios sin preparar y cambios preparados. Para otros comandos de Git podés usar la misma terminal.
 
+En **Desarrollo**, indicá la ruta absoluta de un proyecto y pulsá **Abrir carpeta** para navegar por sus archivos locales. Podés editar archivos de texto UTF-8 de hasta 512 KiB y guardar con **Guardar archivo** o **Ctrl+S**. Si se detecta un cambio externo al guardar, el editor conserva tu borrador y te avisa. **Diff del archivo** compara el archivo en disco con el índice de Git. **Diff preparado** muestra los cambios que ya preparaste para el commit.
+
 En un chat vinculado a un VPS, pulsá **Abrir terminal SSH** y confirmá la dirección. Se usan OpenSSH y la clave de host guardada. Podés usar una contraseña puntual en conexiones directas y una clave SSH para conexiones directas o por bastión. La terminal permite usar Git y el editor que tengas instalado en el VPS. Tus pulsaciones y su salida quedan en el panel de terminal. El modelo no recibe la transcripción ni el control de ese panel. **Clonar repositorio** y **Buscar parches** siguen disponibles como acciones separadas del chat.
 
 Las pestañas se mantienen mientras el motor y el proceso sigan abiertos. El búfer de salida es limitado y se conserva en memoria. Cerrá cada terminal cuando termines. Un reinicio del motor o una caída de la conexión SSH puede terminar sus procesos de terminal.

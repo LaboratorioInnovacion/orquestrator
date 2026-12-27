@@ -226,11 +226,36 @@
     </div>
     <section id="workbench" aria-labelledby="workbench-heading" hidden>
       <header class="workbench-heading">
-        <div><h1 id="workbench-heading">Desarrollo</h1><p>Abrí una terminal en este equipo o desde un chat vinculado a un VPS.</p></div>
+        <div><h1 id="workbench-heading">Desarrollo</h1><p>Editá archivos de un proyecto local o abrí una terminal. Las terminales SSH se abren desde el chat vinculado al VPS.</p></div>
         <button id="terminal-local" type="button">Abrir terminal local</button>
       </header>
       <label for="workbench-directory">Carpeta local del proyecto</label>
       <input id="workbench-directory" placeholder="Ruta absoluta · opcional para abrir la terminal" spellcheck="false" autocomplete="off">
+      <button id="workbench-folder-open" type="button" class="secondary">Abrir carpeta</button>
+      <section id="workbench-editor" class="workbench-editor" aria-label="Editor del proyecto" hidden>
+        <aside class="workbench-files">
+          <h2>Archivos</h2>
+          <p id="workbench-root"></p>
+          <ul id="workbench-tree" aria-label="Archivos de la carpeta"></ul>
+        </aside>
+        <div class="workbench-document">
+          <div class="editor-heading">
+            <h2 id="workbench-file-name">Elegí un archivo</h2>
+            <span id="workbench-file-dirty"></span>
+          </div>
+          <div id="workbench-file-actions" class="actions" hidden>
+            <button id="workbench-file-save" type="button">Guardar archivo</button>
+            <button id="workbench-file-reload" type="button" class="secondary">Recargar del disco</button>
+            <button id="workbench-file-changes" type="button" class="secondary">Diff del archivo</button>
+            <button id="workbench-file-staged" type="button" class="secondary">Diff preparado</button>
+          </div>
+          <p id="workbench-file-status" role="status"></p>
+          <div id="workbench-file-pane" hidden>
+            <textarea id="workbench-file-text" aria-label="Contenido del archivo" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+          </div>
+          <pre id="workbench-file-diff" aria-label="Cambios de Git del archivo" hidden></pre>
+        </div>
+      </section>
       <div id="terminal-tabs" class="actions" aria-label="Terminales abiertas"></div>
       <div id="terminal-screen" aria-label="Pantalla de terminal"></div>
       <div class="actions workbench-controls">

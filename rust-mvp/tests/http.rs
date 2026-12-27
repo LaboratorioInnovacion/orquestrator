@@ -1247,7 +1247,7 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
             matches!(result, Ok(true)),
             "No se recibió {:?} en la terminal. Salida: {:?}",
             String::from_utf8_lossy(expected),
-            &captured.chars().take(1600).collect::<String>()
+            captured.chars().take(1600).collect::<String>()
         );
     }
     if cfg!(windows) {
@@ -1306,4 +1306,128 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
         .await
         .unwrap();
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn project_editor_saves_utf8_shows_a_literal_file_diff_and_rejects_stale_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo con espacios");
+    std::fs::create_dir(&root).unwrap();
+    let path = "texto [1].txt";
+    let file = root.join(path);
+    let original = b"\xef\xbb\xbfinicial\r\nsegunda\r\n";
+    std::fs::write(&file, original).unwrap();
+    std::fs::write(root.join("otro.txt"), "dejar intacto").unwrap();
+    std::fs::write(root.join("binario"), b"\x00\xff").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet"])
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["--literal-pathspecs", "add", "--", path])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let daemon = Daemon::start_mode(&temp.path().join("daemon"), None, false);
+    let location = json!({"directory":root,"path":path});
+    let list = daemon
+        .post("/api/workbench/files", json!({"directory":root,"path":""}))
+        .await;
+    assert!(
+        list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == path)
+    );
+    assert!(
+        !list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == ".git")
+    );
+    for forbidden in [
+        "../some.txt",
+        ".git/config",
+        "dir\\file",
+        "texto [1].txt:alternate",
+        "binario",
+    ] {
+        let response = daemon
+            .request(
+                "/api/workbench/file",
+                json!({"directory":root,"path":forbidden}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let open = daemon.post("/api/workbench/file", location).await;
+    assert_eq!(open["newline"], "CRLF");
+    assert_eq!(open["text"], "inicial\nsegunda\n");
+    let payload = json!({"directory":root,"path":path,"revision":open["revision"],"text":"editado\nsegunda\n"});
+    let persist = |value: Value| {
+        daemon
+            .client
+            .put(format!("{}/api/workbench/file", daemon.base))
+            .bearer_auth(&daemon.token)
+            .json(&value)
+            .send()
+    };
+    let saved: Value = persist(payload.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"\xef\xbb\xbfeditado\r\nsegunda\r\n"
+    );
+    assert_ne!(saved["revision"], open["revision"]);
+    let diff = daemon
+        .post(
+            "/api/workbench/git",
+            json!({"directory":root,"file":path,"view":"diff"}),
+        )
+        .await;
+    assert!(diff["text"].as_str().unwrap().contains("+\u{feff}editado"));
+    assert!(!diff["text"].as_str().unwrap().contains("otro.txt"));
+    std::fs::write(&file, "modificado externamente").unwrap();
+    let conflict = persist(
+        json!({"directory":root,"path":path,"revision":saved["revision"],"text":"mi borrador"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "modificado externamente"
+    );
+    #[cfg(unix)]
+    {
+        let outside = temp.path().join("fuera.txt");
+        std::fs::write(&outside, "fuera").unwrap();
+        std::os::unix::fs::symlink(outside, root.join("enlace")).unwrap();
+        assert_eq!(
+            daemon
+                .request(
+                    "/api/workbench/file",
+                    json!({"directory":root,"path":"enlace"})
+                )
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }

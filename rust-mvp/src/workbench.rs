@@ -1,3 +1,5 @@
+mod editor;
+
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 use axum::{
     Json, Router,
@@ -149,6 +151,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/terminals/{id}/resize", post(resize))
         .route("/workbench/git", post(git))
         .layer(DefaultBodyLimit::max(16384))
+        .merge(editor::routes())
 }
 
 fn local_directory(input: Option<&str>) -> Api<PathBuf> {
@@ -424,11 +427,18 @@ enum GitView {
 struct GitRequest {
     directory: Option<String>,
     view: GitView,
+    file: Option<String>,
 }
 
 async fn git(State(app): State<Arc<App>>, Json(input): Json<GitRequest>) -> Api<Json<Value>> {
     require_live(&app)?;
     let path = local_directory(input.directory.as_deref())?;
+    if let Some(file) = input.file.as_deref() {
+        let resolved = editor::resolve(input.directory.as_deref().unwrap_or_default(), file)?;
+        if !resolved.is_file() {
+            return Err(bad("Elegí un archivo para consultar sus cambios."));
+        }
+    }
     let args: &[&str] = match input.view {
         GitView::Status => &["status", "--short", "--branch"],
         GitView::Diff => &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--"],
@@ -446,12 +456,20 @@ async fn git(State(app): State<Arc<App>>, Json(input): Json<GitRequest>) -> Api<
         .args([
             "--no-pager",
             "--no-optional-locks",
+            "--literal-pathspecs",
             "-c",
             "core.fsmonitor=false",
         ])
         .arg("-C")
         .arg(&path)
-        .args(args)
+        .args(args);
+    if let Some(file) = input.file.as_deref() {
+        if matches!(input.view, GitView::Status) {
+            process.arg("--");
+        }
+        process.arg(file);
+    }
+    process
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

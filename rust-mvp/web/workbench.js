@@ -1,3 +1,5 @@
+import {setupEditor} from './workbench-editor.js';
+
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
 
@@ -8,6 +10,7 @@ export function setupWorkbench(api) {
   const dialog = $('terminal-ssh-dialog');
   const sshPassword = $('terminal-ssh-password');
   const directory = $('workbench-directory');
+  const editor = setupEditor(api, directory);
   const entries = new Map();
   let active;
   let term;
@@ -274,6 +277,7 @@ export function setupWorkbench(api) {
     active = undefined;
     entries.clear();
     status.textContent = '';
+    editor.reset();
     directory.value = '';
     $('workbench-git-status').textContent = '';
     $('workbench-git-output').textContent = '';
@@ -284,5 +288,5 @@ export function setupWorkbench(api) {
     renderTabs();
   }
 
-  return {show, hide, reset, ssh};
+  return {show, hide, reset, ssh, canLeave:editor.canLeave};
 }
