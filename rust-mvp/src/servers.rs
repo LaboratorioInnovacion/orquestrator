@@ -6,7 +6,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     routing::{get, post},
 };
-pub use patches::{PatchInventory, PatchReport};
+pub use patches::{ChatPatchReport, ChatPatchTarget, PatchInventory, PatchReport};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

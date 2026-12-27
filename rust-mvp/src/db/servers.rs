@@ -1,5 +1,7 @@
 use super::{Db, Result};
-use crate::servers::{PatchInventory, PatchReport, Server, ServerInput};
+use crate::servers::{
+    ChatPatchReport, ChatPatchTarget, PatchInventory, PatchReport, Server, ServerInput,
+};
 use rusqlite::{OptionalExtension, Row, params};
 
 const FIELDS: &str = "id,name,host,port,username,host_key,jump,last_test,tested_at";
@@ -100,21 +102,61 @@ impl Db {
             .optional()
     }
 
+    pub fn chat_server_id(&self, session: &str) -> Result<Option<String>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT server_id FROM chat_server_bindings WHERE session=?1",
+                [session],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
     pub fn save_patch_report(
         &self,
         id: &str,
         inventory: PatchInventory,
         demo: bool,
-    ) -> Result<PatchReport> {
-        let data = serde_json::to_string(&inventory)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        self.0.lock().unwrap().query_row(
+        chat: Option<(&str, &str, ChatPatchTarget)>,
+    ) -> Result<(PatchReport, Option<String>)> {
+        let data = json_text(&inventory)?;
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let report = tx.query_row(
             "INSERT INTO ssh_patch_reports(server_id,checked_at,demo,inventory)
              VALUES(?1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?2,?3)
              ON CONFLICT(server_id) DO UPDATE SET checked_at=excluded.checked_at,demo=excluded.demo,inventory=excluded.inventory
              RETURNING checked_at,demo,inventory",
             params![id,demo,data], patch_report_row,
-        )
+        )?;
+        let run = if let Some((session, prompt, target)) = chat {
+            let run = uuid::Uuid::new_v4().to_string();
+            let answer = report.chat_summary(&target);
+            tx.execute(
+                "INSERT INTO runs(id,session,state,prompt,answer,model)
+                 VALUES(?1,?2,'completed',?3,?4,'ssh-patches')",
+                params![run, session, prompt, answer],
+            )?;
+            tx.execute(
+                "INSERT INTO events(run,kind,text) VALUES(?1,'completed',?2)",
+                params![run, answer],
+            )?;
+            let snapshot = json_text(&ChatPatchReport {
+                target,
+                report: &report,
+            })?;
+            tx.execute(
+                "INSERT INTO chat_patch_reports(run,snapshot) VALUES(?1,?2)",
+                params![run, snapshot],
+            )?;
+            Some(run)
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok((report, run))
     }
 }
 
@@ -147,4 +189,9 @@ fn patch_report_row(row: &Row<'_>) -> Result<PatchReport> {
             )
         })?,
     })
+}
+
+fn json_text(value: &impl serde::Serialize) -> Result<String> {
+    serde_json::to_string(value)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }

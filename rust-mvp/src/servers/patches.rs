@@ -1,11 +1,15 @@
-use super::{TestInput, outcome_status, run_operation, start_operation, test_password};
-use crate::{Api, App, Provider, bad, missing, unavailable};
+use super::{
+    ServerInput, TestInput, outcome_status, run_operation, start_operation, test_password,
+};
+use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
     routing::get,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 const SCRIPT: &[u8] = include_bytes!("../ubuntu_patches.py");
@@ -34,11 +38,134 @@ pub struct PatchReport {
     pub(crate) inventory: PatchInventory,
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct ChatPatchTarget {
+    name: String,
+    host: String,
+    port: u16,
+    username: String,
+    via: Option<String>,
+    revision: String,
+}
+
+impl ChatPatchTarget {
+    fn new(target: &ServerInput, relay: Option<&ServerInput>) -> Self {
+        let encoded = serde_json::to_vec(&(target, relay)).expect("Configuración SSH serializable");
+        let hash = Sha256::digest(encoded);
+        Self {
+            name: target.name.clone(),
+            host: target.host.clone(),
+            port: target.port,
+            username: target.username.clone(),
+            via: relay.map(|entry| entry.name.clone()),
+            revision: hash.iter().map(|byte| format!("{byte:02x}")).collect(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct ChatPatchReport<T = PatchReport> {
+    pub(crate) target: ChatPatchTarget,
+    pub(crate) report: T,
+}
+
+impl PatchReport {
+    pub(crate) fn chat_summary(&self, target: &ChatPatchTarget) -> String {
+        let mut lines = vec![format!(
+            "{}Consulta de seguridad para {}. Ubuntu {}. {} paquetes con actualización de seguridad disponibles.",
+            if self.demo { "Simulación. " } else { "" },
+            target.name,
+            self.inventory.ubuntu,
+            self.inventory.total,
+        )];
+        for patch in self.inventory.packages.iter().take(12) {
+            lines.push(format!(
+                "- {}: {} → {}",
+                patch.package, patch.installed, patch.security
+            ));
+        }
+        if self.inventory.total > 12 {
+            lines.push("Lista resumida. El informe del chat contiene más detalles.".to_owned());
+        }
+        lines.join("\n")
+    }
+}
+
 pub fn routes() -> Router<Arc<App>> {
-    Router::new().route(
-        "/servers/{id}/patches",
-        get(latest).post(scan).layer(DefaultBodyLimit::max(8192)),
-    )
+    Router::new()
+        .route(
+            "/servers/{id}/patches",
+            get(latest).post(scan).layer(DefaultBodyLimit::max(8192)),
+        )
+        .route("/sessions/{id}/server", get(chat_target))
+        .route(
+            "/sessions/{id}/patches",
+            axum::routing::post(chat_scan).layer(DefaultBodyLimit::max(8192)),
+        )
+}
+
+async fn chat_target(
+    State(app): State<Arc<App>>,
+    Path(session): Path<String>,
+) -> Api<Json<Option<ChatPatchTarget>>> {
+    if !app.db.exists(&session)? {
+        return Err(missing());
+    }
+    let Some(id) = app.db.chat_server_id(&session)? else {
+        return Ok(Json(None));
+    };
+    let target = app.db.server(&id)?.ok_or_else(missing)?.target;
+    let relay = match &target.jump {
+        Some(id) => Some(app.db.server(id)?.ok_or_else(missing)?.target),
+        None => None,
+    };
+    Ok(Json(Some(ChatPatchTarget::new(&target, relay.as_ref()))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChatScan {
+    revision: String,
+    prompt: Option<String>,
+    password: Option<String>,
+}
+
+async fn chat_scan(
+    State(app): State<Arc<App>>,
+    Path(session): Path<String>,
+    Json(input): Json<ChatScan>,
+) -> Api<Json<Value>> {
+    let id = app
+        .db
+        .chat_server_id(&session)?
+        .ok_or_else(|| bad("Este chat no está vinculado a un servidor."))?;
+    let password = test_password(Some(Json(TestInput {
+        password: input.password,
+    })))?;
+    let prompt = input.prompt.as_deref().unwrap_or("").trim();
+    if prompt.len() > 500 {
+        return Err(bad("El pedido de consulta puede tener hasta 500 bytes."));
+    }
+    let prompt = if prompt.is_empty() {
+        "Buscar parches de seguridad"
+    } else {
+        prompt
+    };
+    let (target, relay, _running) = start_operation(&app, &id, password.is_some())?;
+    let destination = ChatPatchTarget::new(&target, relay.as_ref());
+    if input.revision != destination.revision {
+        return Err(conflict(
+            "El destino del chat cambió. Volvé a abrir la confirmación y revisá el servidor.",
+        ));
+    }
+    let (report, run) = collect(&app, &target, relay.as_ref(), password.as_deref())
+        .await
+        .and_then(|(inventory, demo)| {
+            app.db
+                .save_patch_report(&id, inventory, demo, Some((&session, prompt, destination)))
+                .map_err(Into::into)
+        })?;
+    Ok(Json(json!({"run":run,"checked_at":report.checked_at})))
 }
 
 async fn latest(
@@ -58,6 +185,18 @@ async fn scan(
 ) -> Api<Json<PatchReport>> {
     let password = test_password(input)?;
     let (target, relay, _running) = start_operation(&app, &id, password.is_some())?;
+    let (inventory, demo) = collect(&app, &target, relay.as_ref(), password.as_deref()).await?;
+    Ok(Json(
+        app.db.save_patch_report(&id, inventory, demo, None)?.0,
+    ))
+}
+
+async fn collect(
+    app: &App,
+    target: &ServerInput,
+    relay: Option<&ServerInput>,
+    password: Option<&str>,
+) -> Api<(PatchInventory, bool)> {
     let demo = matches!(app.provider, Provider::Demo);
     let inventory = if demo {
         PatchInventory {
@@ -78,7 +217,7 @@ async fn scan(
     } else {
         let outcome = tokio::select! {
             _ = app.shutdown.cancelled() => return Err(unavailable("Se canceló la consulta de parches.")),
-            outcome = run_operation(&target, relay.as_ref(), password.as_deref(), Some(SCRIPT)) => outcome,
+            outcome = run_operation(target, relay, password, Some(SCRIPT)) => outcome,
         };
         let output = match &outcome {
             Ok(output) if output.status.success() => output,
@@ -113,7 +252,7 @@ async fn scan(
         };
         parse_inventory(&output.stdout)?
     };
-    Ok(Json(app.db.save_patch_report(&id, inventory, demo)?))
+    Ok((inventory, demo))
 }
 
 fn safe_field(s: &str, max: usize) -> bool {

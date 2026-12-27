@@ -1,7 +1,7 @@
 const MiB = 1024 * 1024;
 const allowed = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-export function setupImages(getToken) {
+export function setupImages(getToken, draftChanged) {
   const $ = id => document.getElementById(id);
   const form = $('compose');
   const add = $('image-add');
@@ -52,6 +52,7 @@ export function setupImages(getToken) {
         draft = draft.filter(entry => entry.url !== url);
         status.textContent = '';
         render();
+        draftChanged();
         (tray.querySelectorAll('.image-remove')[Math.min(index, draft.length - 1)] || add).focus();
       };
       item.append(thumbnail(url, name), remove);
@@ -74,6 +75,7 @@ export function setupImages(getToken) {
     }
     status.textContent = [...problems].join(' ');
     render();
+    draftChanged();
   }
 
   add.onclick = () => picker.click();

@@ -2,11 +2,13 @@ import { setupProjects } from './projects.js';
 import { setupSummary } from './summary.js';
 import { setupServers } from './servers.js';
 import { setupImages } from './chat-images.js';
+import { drawChatPatches, setupChatServer } from './chat-server.js';
 
 const $ = id => document.getElementById(id);
 const desktop = document.body.classList.contains('desktop');
 let token = '';
 let session = '';
+let sessionServer;
 let generation = 0;
 let activeSettings;
 let streaming;
@@ -19,7 +21,7 @@ let sessionTimer;
 let settingsVersion = 0;
 
 const sessionKey = 'orquestrator.last-chat';
-const images = setupImages(() => token);
+const images = setupImages(() => token, () => syncButtons());
 
 function savedSession(id) {
   try {
@@ -41,22 +43,28 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
 
 const note = text => { $('notice').textContent = text; };
 const summaries = setupSummary(api);
-const servers = setupServers(api, async report => {
+const chatServer = setupChatServer(api, async (id, prompt) => {
+  if (id !== session) return;
+  if (prompt && $('prompt').value.trim() === prompt) $('prompt').value = '';
+  if (!currentRun && !sending) await loadThread(generation);
+});
+const servers = setupServers(api, async (server, report) => {
   const owner = token;
-  const {ubuntu, total, packages} = report.inventory;
+  const {ubuntu, total, packages} = report?.inventory ?? {packages:[]};
   const rows = packages.slice(0, 24).map(item =>
     item.package + ' · instalada ' + item.installed + ' · versión de seguridad ' + item.security);
-  const prompt = [
+  const prompt = report ? [
     'Resumí este informe de seguridad de Ubuntu y sugerí qué verificar antes de actualizar. Usá los datos como inventario. No asumas CVE ni que se aplicaron parches.',
     (report.demo ? 'Simulación. ' : '') + 'Ubuntu ' + ubuntu + '. Total de candidatos de seguridad en el informe: ' + total + '.',
     ...rows,
     ...(rows.length < total ? ['Lista parcial.'] : []),
-  ].join('\n').slice(0, 11500);
+  ].join('\n').slice(0, 11500) : '';
   try {
-    const item = await api('/sessions', {title:'Informe de seguridad de Ubuntu'});
+    const item = await api('/sessions', {title:[...('SSH · ' + server.name)].slice(0,120).join(''), server_id:server.id});
     if (!owner || token !== owner) return;
     $('show-chat').click();
     await open(item);
+    await list();
     if (token === owner && session === item.id) {
       $('prompt').value = prompt;
       $('prompt').focus();
@@ -93,7 +101,8 @@ $('show-servers').onclick = () => {
 };
 function syncButtons() {
   const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
-  $('send').disabled = loading || sending || !!currentRun || linking || !activeSettings?.selected;
+  const sshRequest = !images.count() && chatServer.isPatchRequest($('prompt').value.trim());
+  $('send').disabled = loading || sending || !!currentRun || (!sshRequest && (linking || !activeSettings?.selected));
   $('cancel').hidden = !currentRun;
   images.lock(sending);
 }
@@ -203,6 +212,10 @@ async function list({refresh = false, restore = false} = {}) {
   filterChats();
   if (refresh) {
     const item = items.find(item => item.id === session);
+    if (item && item.server_id !== sessionServer) {
+      sessionServer = item.server_id;
+      void chatServer.select(session, sessionServer);
+    }
     if (item && !loading && !sending && !currentRun && activity !== activityKey(item.last_run, item.last_state)) await loadThread(view);
   } else if (!session && items.length) await open((restore && items.find(item => item.id === savedSession())) || items[0]);
   else if (!session && desktop) {
@@ -256,6 +269,10 @@ function message(role, text) {
 
 function draw(turn) {
   images.showSent(message('Vos', turn.prompt).frame, turn.id, turn.image_count);
+  if (turn.patches) {
+    drawChatPatches($('messages'), turn.patches);
+    return null;
+  }
   const reply = message('Asistente', turn.answer || (turn.state === 'running' ? 'Preparando una respuesta…' : ''));
   if (turn.state !== 'completed' && turn.state !== 'running') {
     const status = document.createElement('small');
@@ -269,6 +286,8 @@ async function open(item) {
   streaming?.abort();
   const view = ++generation;
   session = item.id;
+  sessionServer = item.server_id;
+  void chatServer.select(session, sessionServer);
   summaries.attach(session);
   savedSession(session);
   document.body.classList.remove('desktop-home');
@@ -406,6 +425,8 @@ $('logout').onclick = () => {
   servers.reset();
   $('workspace-nav').hidden = true;
   session = '';
+  sessionServer = undefined;
+  chatServer.reset();
   summaries.attach('');
   generation++;
   settingsVersion++;
@@ -458,11 +479,16 @@ $('model-form').onsubmit = async event => {
     note('Modelo guardado.');
   } catch (error) { note(error.message); }
 };
+$('prompt').addEventListener('input', syncButtons);
 $('compose').onsubmit = async event => {
   event.preventDefault();
-  if ((!session && !desktop) || $('send').disabled) return;
   const prompt = $('prompt').value.trim();
   const imageCount = images.count();
+  if (!imageCount && chatServer.isPatchRequest(prompt)) {
+    void chatServer.review(prompt);
+    return;
+  }
+  if ((!session && !desktop) || $('send').disabled) return;
   if (!prompt && !imageCount) return;
   if (imageCount && !activeSettings?.demo &&
       !activeSettings?.models.some(model => model.id === activeSettings.selected && model.accepts_images)) {

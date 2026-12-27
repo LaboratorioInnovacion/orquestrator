@@ -251,6 +251,7 @@ fn observation_row(row: &rusqlite::Row<'_>) -> Result<Observation> {
             Ok::<_, rusqlite::Error>(Session {
                 id,
                 title: row.get(7)?,
+                server_id: None,
             })
         })
         .transpose()?;

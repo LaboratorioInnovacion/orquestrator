@@ -296,30 +296,11 @@ function setupPatches(api, openChat) {
     $('patch-report').hidden = !result;
     $('patch-packages').replaceChildren();
     if (!result) return;
-    const {inventory, demo, checked_at: checkedAt} = result;
-    const {total, packages, ubuntu, oldest_index: indexAt} = inventory;
-    const count = total === 0 ? 'APT no indica actualizaciones de seguridad elegibles.'
-      : total === 1 ? '1 paquete con actualización de seguridad'
-      : total + ' paquetes con actualizaciones de seguridad';
-    $('patch-count').textContent = (demo ? 'Resultado simulado · ' : '') + count;
-    const when = new Intl.DateTimeFormat('es', {dateStyle:'medium', timeStyle:'short'});
-    $('patch-dates').textContent = 'Ubuntu ' + ubuntu + ' · Consulta ' + when.format(new Date(checkedAt));
-    const age = new Date(checkedAt).getTime() - indexAt * 1000;
-    const date = 'Índice de seguridad más antiguo · ' + when.format(new Date(indexAt * 1000));
-    let freshness = age > 72 * 3600 * 1000 ? date + '. Tiene más de 72 h. Puede haber parches más recientes.' : date;
-    if (packages.length < total) freshness += ' Se muestran los primeros ' + packages.length + ' paquetes.';
+    const {headline, dates, freshness, rows} = patchDetails(result);
+    $('patch-count').textContent = headline;
+    $('patch-dates').textContent = dates;
     $('patch-freshness').textContent = freshness;
-    $('patch-packages').replaceChildren(...packages.map(patch => {
-      const row = document.createElement('li');
-      const title = document.createElement('strong');
-      const versions = document.createElement('span');
-      const source = document.createElement('small');
-      title.textContent = patch.package;
-      versions.textContent = 'Instalada ' + patch.installed + ' → Seguridad ' + patch.security;
-      source.textContent = patch.origins.join(', ') + (patch.candidate !== patch.security ? ' · Candidata APT ' + patch.candidate : '');
-      row.append(title, versions, source);
-      return row;
-    }));
+    $('patch-packages').replaceChildren(...rows);
   }
 
   async function select(item) {
@@ -387,9 +368,44 @@ function setupPatches(api, openChat) {
   chat.onclick = async () => {
     if (!report || chat.disabled) return;
     chat.disabled = true;
-    try { await openChat(report); }
+    try { await openChat(selected, report); }
     finally { chat.disabled = false; }
   };
 
+  const open = $('server-open-chat');
+  open.onclick = async () => {
+    if (!selected || open.disabled) return;
+    open.disabled = true;
+    try { await openChat(selected); }
+    finally { open.disabled = false; }
+  };
+
   return {select, reset: () => running.clear()};
+}
+
+export function patchDetails(result) {
+  const {inventory, demo, checked_at: checkedAt} = result;
+  const {total, packages, ubuntu, oldest_index: indexAt} = inventory;
+  const count = total === 0 ? 'APT no indica actualizaciones de seguridad elegibles.'
+    : total === 1 ? '1 paquete con actualización de seguridad'
+    : total + ' paquetes con actualizaciones de seguridad';
+  const headline = (demo ? 'Resultado simulado · ' : '') + count;
+  const when = new Intl.DateTimeFormat('es', {dateStyle:'medium', timeStyle:'short'});
+  const dates = 'Ubuntu ' + ubuntu + ' · Consulta ' + when.format(new Date(checkedAt));
+  const age = new Date(checkedAt).getTime() - indexAt * 1000;
+  const date = 'Índice de seguridad más antiguo · ' + when.format(new Date(indexAt * 1000));
+  let freshness = age > 72 * 3600 * 1000 ? date + '. Tiene más de 72 h. Puede haber parches más recientes.' : date;
+  if (packages.length < total) freshness += ' Se muestran los primeros ' + packages.length + ' paquetes.';
+  const rows = packages.map(patch => {
+    const row = document.createElement('li');
+    const title = document.createElement('strong');
+    const versions = document.createElement('span');
+    const source = document.createElement('small');
+    title.textContent = patch.package;
+    versions.textContent = 'Instalada ' + patch.installed + ' → Seguridad ' + patch.security;
+    source.textContent = patch.origins.join(', ') + (patch.candidate !== patch.security ? ' · Candidata APT ' + patch.candidate : '');
+    row.append(title, versions, source);
+    return row;
+  });
+  return {headline, dates, freshness, rows};
 }

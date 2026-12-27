@@ -900,3 +900,138 @@ async fn chat_images_are_authenticated_validated_and_persist_with_the_turn() {
         STANDARD.decode(png).unwrap()
     );
 }
+
+#[tokio::test]
+async fn linked_chat_patch_reports_stay_with_the_confirmed_server_and_survive_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let mut input = json!({"name":"Primero","host":"192.0.2.11","username":"ubuntu","port":22,
+        "host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestFixtureOnly000000000000000000000000"});
+    let first = daemon.post("/api/servers", input.clone()).await;
+    input["name"] = json!("Segundo");
+    input["host"] = json!("192.0.2.12");
+    let second = daemon.post("/api/servers", input.clone()).await;
+    let session_a = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":"Chat A","server_id":first["id"]}),
+        )
+        .await;
+    let session_b = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":"Chat B","server_id":second["id"]}),
+        )
+        .await;
+    let path_a = format!("/api/sessions/{}", session_a["id"].as_str().unwrap());
+    let path_b = format!("/api/sessions/{}", session_b["id"].as_str().unwrap());
+    let target_a: Value = daemon
+        .get(&format!("{path_a}/server"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let target_b: Value = daemon
+        .get(&format!("{path_b}/server"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(target_a["host"], "192.0.2.11");
+    assert_eq!(target_b["host"], "192.0.2.12");
+    assert_eq!(
+        daemon
+            .request(
+                &format!("{path_a}/patches"),
+                json!({"revision":target_b["revision"]})
+            )
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        daemon
+            .request(
+                &format!("{path_a}/patches"),
+                json!({"revision":target_a["revision"],"server_id":second["id"]})
+            )
+            .await
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let action_a = daemon.post(&format!("{path_a}/patches"), json!({
+        "revision":target_a["revision"],"password":"unused-demo-password","prompt":"Revisá si hay parches."
+    })).await;
+    let action_b = daemon
+        .post(
+            &format!("{path_b}/patches"),
+            json!({"revision":target_b["revision"]}),
+        )
+        .await;
+    assert_ne!(action_a["run"], action_b["run"]);
+    drop(daemon);
+    let daemon = Daemon::start(directory.path());
+    let saved: Value = daemon.get("/api/sessions").await.json().await.unwrap();
+    assert_eq!(saved[0]["server_id"], second["id"]);
+    assert_eq!(saved[1]["server_id"], first["id"]);
+    let first_history: Value = daemon
+        .get(&format!("{path_a}/runs"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let second_history: Value = daemon
+        .get(&format!("{path_b}/runs"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first_history[0]["prompt"], "Revisá si hay parches.");
+    assert_eq!(first_history[0]["patches"]["target"]["name"], "Primero");
+    assert_eq!(second_history[0]["patches"]["target"]["name"], "Segundo");
+    assert!(!first_history.to_string().contains("unused-demo-password"));
+    let server_b = second["id"].as_str().unwrap();
+    input["host"] = json!("192.0.2.13");
+    daemon
+        .post(&format!("/api/servers/{server_b}"), input)
+        .await;
+    assert_eq!(
+        daemon
+            .request(
+                &format!("{path_b}/patches"),
+                json!({"revision":target_b["revision"]})
+            )
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        daemon
+            .client
+            .delete(format!("{}/api/servers/{server_b}", daemon.base))
+            .bearer_auth(&daemon.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        daemon
+            .get(&format!("{path_b}/server"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        daemon
+            .get(&format!("{path_b}/runs"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        second_history
+    );
+}

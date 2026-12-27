@@ -16,3 +16,12 @@ CREATE TABLE IF NOT EXISTS ssh_patch_reports (
     demo INTEGER NOT NULL CHECK(demo IN (0,1)),
     inventory TEXT NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS chat_server_bindings (
+    session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    server_id TEXT NOT NULL REFERENCES ssh_servers(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS chat_server_bindings_by_server ON chat_server_bindings(server_id);
+CREATE TABLE IF NOT EXISTS chat_patch_reports (
+    run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    snapshot TEXT NOT NULL
+) STRICT;

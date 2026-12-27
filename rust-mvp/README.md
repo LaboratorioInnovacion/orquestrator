@@ -33,6 +33,12 @@ Si tu VPS usa contraseña, completá **Contraseña SSH opcional** y pulsá **Gua
 La detección usa OpenSSH del sistema para leer la clave candidata en una conexión temporal. La clave se incorpora al registro cuando guardás. La prueba usa las identidades de `ssh-agent` o de la carpeta SSH local y verifica las claves del destino y del bastión. En Windows activá la característica opcional **Cliente OpenSSH** si la app indica que falta. La demo simula la detección y el resultado de la prueba.
 
 
+### Vincular un chat a un servidor
+
+En **Servidores → Abrir chat con este servidor**, iniciá una conversación con un VPS del inventario. El destino SSH queda visible en el encabezado del chat. Podés pulsar **Buscar parches** o escribir `/parches` o «Revisá si hay parches de seguridad pendientes». Revisá el destino en el diálogo y pulsá **Consultar Ubuntu**. El informe queda en esa conversación y podés pedirle al modelo que te ayude a interpretarlo después.
+
+La consulta usa el mismo acceso SSH de solo lectura que la ficha del servidor. Si la conexión cambia antes de confirmar, la app pide revisarla de nuevo. El vínculo se quita al borrar el servidor y los informes previos siguen en el historial. La acción funciona con el motor local aunque Codex todavía no esté vinculado.
+
 ### Buscar parches de Ubuntu por SSH
 
 Seleccioná un VPS en **Servidores → Buscar parches → Consultar Ubuntu**. Para una conexión directa podés escribir la contraseña solo para la consulta. La app usa Python 3 y `python3-apt` en el VPS para leer el estado instalado y los índices de seguridad que APT ya tiene. La consulta prescinde de sudo y no refresca los repositorios ni instala paquetes.

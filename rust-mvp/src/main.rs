@@ -265,6 +265,7 @@ async fn sessions(State(app): State<Arc<App>>) -> Api<Json<Vec<db::ChatActivity>
 #[derive(Deserialize)]
 struct NewSession {
     title: String,
+    server_id: Option<String>,
 }
 
 async fn create(
@@ -275,7 +276,11 @@ async fn create(
     if title.is_empty() || title.chars().count() > 120 {
         return Err(bad("Escribí un nombre de hasta 120 caracteres."));
     }
-    Ok(Json(app.db.create(title.to_owned())?))
+    Ok(Json(
+        app.db
+            .create(title.to_owned(), body.server_id)?
+            .ok_or_else(missing)?,
+    ))
 }
 
 async fn history(
@@ -637,6 +642,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
         .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
         .route("/memory.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/memory.js")) }))
+        .route("/chat-server.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/chat-server.js")) }))
         .route("/servers.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/servers.js")) }))
         .route("/summary.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/summary.js")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("../web/style.css")) }))

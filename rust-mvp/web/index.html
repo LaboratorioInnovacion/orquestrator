@@ -33,7 +33,10 @@
         <section id="patch-panel" class="patch-panel" aria-labelledby="patch-title" hidden>
           <div class="patch-header">
             <div><h1 id="patch-title">Parches de seguridad</h1><p id="patch-server"></p></div>
-            <button id="patch-search" type="button">Buscar parches</button>
+            <div class="actions">
+              <button id="server-open-chat" type="button" class="secondary">Abrir chat con este servidor</button>
+              <button id="patch-search" type="button">Buscar parches</button>
+            </div>
           </div>
           <p id="patch-status" role="status" aria-live="polite"></p>
           <div id="patch-report" hidden>
@@ -129,6 +132,26 @@
       </aside>
       <section class="chat">
         <h1 id="session-title">Elegí una conversación</h1>
+        <section id="chat-server" class="chat-server" aria-label="Servidor del chat" hidden>
+          <div><strong id="chat-server-name"></strong><small id="chat-server-address"></small></div>
+          <button id="chat-patch-search" type="button" class="secondary">Buscar parches</button>
+          <p id="chat-server-status" role="status"></p>
+        </section>
+        <dialog id="chat-patch-dialog" class="patch-dialog" aria-labelledby="chat-patch-title">
+          <form id="chat-patch-form">
+            <h2 id="chat-patch-title">Confirmar consulta de parches</h2>
+            <p id="chat-patch-destination"></p>
+            <p>Lee el inventario de seguridad de Ubuntu por SSH y guarda el informe en este chat.</p>
+            <label id="chat-patch-password-label">Contraseña SSH opcional
+              <input id="chat-patch-password" type="password" maxlength="1022" autocomplete="off">
+              <small>Dejala vacía para usar tu clave SSH.</small>
+            </label>
+            <div class="actions">
+              <button type="submit">Consultar Ubuntu</button>
+              <button id="chat-patch-cancel" type="button" class="secondary">Cancelar</button>
+            </div>
+          </form>
+        </dialog>
         <details id="chat-summary" class="project-memory" hidden>
           <summary>Resumen de la conversación</summary>
           <p>Guardá decisiones y próximos pasos en la memoria de un proyecto. Sus tareas pueden recuperar este resumen.</p>

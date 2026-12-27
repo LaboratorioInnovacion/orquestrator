@@ -3,7 +3,7 @@ pub mod memory;
 pub mod projects;
 pub mod servers;
 
-use crate::chat_images::Image;
+use crate::{chat_images::Image, servers::ChatPatchReport};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{path::Path, sync::Mutex};
@@ -15,6 +15,8 @@ pub type Result<T> = rusqlite::Result<T>;
 pub struct Session {
     pub id: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -35,6 +37,8 @@ pub struct Run {
     pub error: Option<String>,
     pub model: String,
     pub image_count: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patches: Option<ChatPatchReport>,
 }
 
 #[derive(Serialize)]
@@ -90,14 +94,15 @@ impl Db {
 
     pub fn list(&self) -> Result<Vec<ChatActivity>> {
         let conn = self.0.lock().unwrap();
-        conn.prepare("SELECT s.id,s.title,r.id,r.state FROM sessions s
+        conn.prepare("SELECT s.id,s.title,r.id,r.state,binding.server_id FROM sessions s
+            LEFT JOIN chat_server_bindings binding ON binding.session=s.id
             LEFT JOIN runs r ON r.rowid=(SELECT rowid FROM runs WHERE session=s.id ORDER BY rowid DESC LIMIT 1)
             WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=s.id)
               AND NOT EXISTS (SELECT 1 FROM plan_drafts WHERE session=s.id)
             ORDER BY s.rowid DESC LIMIT 250")?
             .query_map([], |row| {
                 Ok(ChatActivity {
-                    session: Session { id: row.get(0)?, title: row.get(1)? },
+                    session: Session { id: row.get(0)?, title: row.get(1)?, server_id: row.get(4)? },
                     last_run: row.get(2)?,
                     last_state: row.get(3)?,
                 })
@@ -105,13 +110,26 @@ impl Db {
             .collect()
     }
 
-    pub fn create(&self, title: String) -> Result<Session> {
+    pub fn create(&self, title: String, server_id: Option<String>) -> Result<Option<Session>> {
         let id = Uuid::new_v4().to_string();
-        self.0
-            .lock()
-            .unwrap()
-            .execute("INSERT INTO sessions VALUES(?1,?2)", params![id, title])?;
-        Ok(Session { id, title })
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("INSERT INTO sessions VALUES(?1,?2)", params![id, title])?;
+        if let Some(server) = &server_id {
+            let inserted = tx.execute(
+                "INSERT INTO chat_server_bindings(session,server_id) SELECT ?1,id FROM ssh_servers WHERE id=?2",
+                params![id, server],
+            )?;
+            if inserted == 0 {
+                return Ok(None);
+            }
+        }
+        tx.commit()?;
+        Ok(Some(Session {
+            id,
+            title,
+            server_id,
+        }))
     }
 
     pub fn exists(&self, session: &str) -> Result<bool> {
@@ -126,7 +144,8 @@ impl Db {
         let conn = self.0.lock().unwrap();
         let mut runs: Vec<Run> = conn.prepare(
             "SELECT id,session,state,prompt,answer,error,model,
-                (SELECT COUNT(*) FROM chat_images WHERE run=runs.id) FROM runs WHERE session=?1 ORDER BY rowid DESC LIMIT 100"
+                (SELECT COUNT(*) FROM chat_images WHERE run=runs.id),
+                (SELECT snapshot FROM chat_patch_reports WHERE run=runs.id) FROM runs WHERE session=?1 ORDER BY rowid DESC LIMIT 100"
         )?.query_map([session], run_row)?.collect::<Result<_>>()?;
         runs.reverse();
         Ok(runs)
@@ -138,7 +157,8 @@ impl Db {
             .unwrap()
             .query_row(
                 "SELECT id,session,state,prompt,answer,error,model,
-                (SELECT COUNT(*) FROM chat_images WHERE run=runs.id) FROM runs WHERE id=?1",
+                (SELECT COUNT(*) FROM chat_images WHERE run=runs.id),
+                (SELECT snapshot FROM chat_patch_reports WHERE run=runs.id) FROM runs WHERE id=?1",
                 [id],
                 run_row,
             )
@@ -260,6 +280,17 @@ fn run_row(row: &rusqlite::Row<'_>) -> Result<Run> {
         error: row.get(5)?,
         model: row.get(6)?,
         image_count: row.get(7)?,
+        patches: row
+            .get::<_, Option<String>>(8)?
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    8,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
     })
 }
 

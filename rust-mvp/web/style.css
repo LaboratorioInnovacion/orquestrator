@@ -176,3 +176,21 @@ summary { cursor:pointer; }
 @media (max-width:740px) {
   .chat-sidebar #sessions { max-height:170px; overflow:auto; }
 }
+
+.chat-server, .chat-patch-report {
+  border:1px solid #354259; border-radius:10px; background:#151f2c;
+  padding:12px; max-width:790px; margin:0 auto 14px;
+}
+.chat-server { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; }
+.chat-server strong, .chat-server small { display:block; overflow-wrap:anywhere; }
+.chat-server small { margin-top:3px; color:#b8c4d8; }
+.chat-server p { margin:0; width:100%; }
+.chat-server p:empty { display:none; }
+.chat-patch-report { width:min(100%, 640px); margin:0; overflow-wrap:anywhere; }
+.chat-patch-report h2 { margin:0 0 4px; font-size:1rem; }
+.chat-patch-report p { margin:6px 0; }
+.chat-patch-report details { margin-top:10px; border:0; padding-bottom:0; }
+.chat-patch-packages { max-height:320px; overflow:auto; }
+.chat-patch-packages li { display:grid; gap:3px; border-top:1px solid #354259; padding:8px 0; }
+.chat-patch-packages small { color:#b8c4d8; }
+.desktop .chat-server, .desktop .chat-patch-report { background:#151e1d; border-color:#364b46; }
