@@ -102,6 +102,32 @@ impl Db {
             .optional()
     }
 
+    pub fn record_clone_result(
+        &self,
+        session: &str,
+        prompt: &str,
+        result: std::result::Result<&str, &str>,
+    ) -> Result<String> {
+        let run = uuid::Uuid::new_v4().to_string();
+        let (state, answer, error) = match result {
+            Ok(answer) => ("completed", answer, None),
+            Err(error) => ("failed", "", Some(error)),
+        };
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO runs(id,session,state,prompt,answer,error,model)
+             VALUES(?1,?2,?3,?4,?5,?6,'ssh-git')",
+            params![run, session, state, prompt, answer, error],
+        )?;
+        tx.execute(
+            "INSERT INTO events(run,kind,text) VALUES(?1,?2,?3)",
+            params![run, state, error.unwrap_or(answer)],
+        )?;
+        tx.commit()?;
+        Ok(run)
+    }
+
     pub fn chat_server_id(&self, session: &str) -> Result<Option<String>> {
         self.0
             .lock()

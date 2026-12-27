@@ -1035,3 +1035,103 @@ async fn linked_chat_patch_reports_stay_with_the_confirmed_server_and_survive_re
         second_history
     );
 }
+
+#[tokio::test]
+async fn clone_requires_a_linked_chat_and_an_approved_git_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let ssh = daemon.post("/api/servers", json!({
+        "name":"VPS Git", "host":"192.0.2.11", "port":22, "username":"ubuntu",
+        "host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestFixtureOnly000000000000000000000000"
+    })).await;
+    let session = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":"Git","server_id":ssh["id"]}),
+        )
+        .await;
+    let path = format!("/api/sessions/{}", session["id"].as_str().unwrap());
+    let target: Value = daemon
+        .get(&format!("{path}/server"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let options = daemon
+        .post(
+            &format!("{path}/git-clone/propose"),
+            json!({
+                "repository":"https://github.com/LaboratorioInnovacion/paratodo",
+                "instruction":"Cloná el repositorio en la rama main"
+            }),
+        )
+        .await;
+    assert_eq!(
+        options["repository"],
+        "https://github.com/LaboratorioInnovacion/paratodo.git"
+    );
+    assert_eq!(options["folder"], "paratodo");
+    for (key, value) in [
+        ("folder", "../existing"),
+        ("branch", "-c core.hooksPath=another"),
+        ("repository", "https://github.com@host.invalid/owner/repo"),
+    ] {
+        let mut altered = options.clone();
+        altered[key] = json!(value);
+        let rejected = daemon
+            .request(
+                &format!("{path}/git-clone"),
+                json!({
+                    "revision":target["revision"], "options":altered
+                }),
+            )
+            .await;
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        daemon
+            .request(
+                &format!("{path}/git-clone"),
+                json!({
+                    "revision":"stale","options":options
+                })
+            )
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        daemon
+            .get(&format!("{path}/runs"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let result = daemon
+        .post(
+            &format!("{path}/git-clone"),
+            json!({
+                "revision":target["revision"],"options":options,"password":"unused-demo-secret"
+            }),
+        )
+        .await;
+    assert_eq!(result["succeeded"], true);
+    drop(daemon);
+    let daemon = Daemon::start(directory.path());
+    let history: Value = daemon
+        .get(&format!("{path}/runs"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(history[0]["model"], "ssh-git");
+    assert!(
+        history[0]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("~/orquestrator-repos/paratodo")
+    );
+    assert!(!history.to_string().contains("unused-demo-secret"));
+}

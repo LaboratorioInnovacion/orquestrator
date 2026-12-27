@@ -45,11 +45,11 @@ pub struct ChatPatchTarget {
     port: u16,
     username: String,
     via: Option<String>,
-    revision: String,
+    pub(super) revision: String,
 }
 
 impl ChatPatchTarget {
-    fn new(target: &ServerInput, relay: Option<&ServerInput>) -> Self {
+    pub(super) fn new(target: &ServerInput, relay: Option<&ServerInput>) -> Self {
         let encoded = serde_json::to_vec(&(target, relay)).expect("Configuración SSH serializable");
         let hash = Sha256::digest(encoded);
         Self {

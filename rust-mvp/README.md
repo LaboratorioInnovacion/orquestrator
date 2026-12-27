@@ -39,6 +39,12 @@ En **Servidores → Abrir chat con este servidor**, iniciá una conversación co
 
 La consulta usa el mismo acceso SSH de solo lectura que la ficha del servidor. Si la conexión cambia antes de confirmar, la app pide revisarla de nuevo. El vínculo se quita al borrar el servidor y los informes previos siguen en el historial. La acción funciona con el motor local aunque Codex todavía no esté vinculado.
 
+### Clonar un repositorio en el VPS
+
+En un chat vinculado, entrá en **Clonar repositorio** o escribí «Cloná https://github.com/organizacion/proyecto en la rama main». En ese segundo caso, Codex puede sugerir la rama y la carpeta. Confirmá los datos en el diálogo para ejecutar la acción. El VPS debe tener Git y Python 3 en `/usr/bin`. Los repositorios privados requieren credenciales HTTPS de Git configuradas para el usuario SSH del VPS. El vínculo de GitHub del equipo donde abrís la app y la contraseña SSH no sirven como credenciales de Git.
+
+Solo se aceptan repositorios HTTPS de GitHub. El destino es una carpeta nueva en `~/orquestrator-repos/`. El clonado no sobrescribe carpetas, ejecuta código del repositorio ni baja los submódulos. El resultado queda en el chat. En modo demo se registra una simulación.
+
 ### Buscar parches de Ubuntu por SSH
 
 Seleccioná un VPS en **Servidores → Buscar parches → Consultar Ubuntu**. Para una conexión directa podés escribir la contraseña solo para la consulta. La app usa Python 3 y `python3-apt` en el VPS para leer el estado instalado y los índices de seguridad que APT ya tiene. La consulta prescinde de sudo y no refresca los repositorios ni instala paquetes.

@@ -101,7 +101,8 @@ $('show-servers').onclick = () => {
 };
 function syncButtons() {
   const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
-  const sshRequest = !images.count() && chatServer.isPatchRequest($('prompt').value.trim());
+  const text = $('prompt').value.trim();
+  const sshRequest = !images.count() && (chatServer.isPatchRequest(text) || chatServer.isCloneRequest(text));
   $('send').disabled = loading || sending || !!currentRun || (!sshRequest && (linking || !activeSettings?.selected));
   $('cancel').hidden = !currentRun;
   images.lock(sending);
@@ -484,6 +485,10 @@ $('compose').onsubmit = async event => {
   event.preventDefault();
   const prompt = $('prompt').value.trim();
   const imageCount = images.count();
+  if (!imageCount && chatServer.isCloneRequest(prompt)) {
+    void chatServer.reviewClone(prompt);
+    return;
+  }
   if (!imageCount && chatServer.isPatchRequest(prompt)) {
     void chatServer.review(prompt);
     return;

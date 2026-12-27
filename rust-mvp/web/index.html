@@ -134,7 +134,10 @@
         <h1 id="session-title">Elegí una conversación</h1>
         <section id="chat-server" class="chat-server" aria-label="Servidor del chat" hidden>
           <div><strong id="chat-server-name"></strong><small id="chat-server-address"></small></div>
-          <button id="chat-patch-search" type="button" class="secondary">Buscar parches</button>
+          <div class="actions">
+            <button id="chat-patch-search" type="button" class="secondary">Buscar parches</button>
+            <button id="chat-clone-open" type="button" class="secondary">Clonar repositorio</button>
+          </div>
           <p id="chat-server-status" role="status"></p>
         </section>
         <dialog id="chat-patch-dialog" class="patch-dialog" aria-labelledby="chat-patch-title">
@@ -149,6 +152,27 @@
             <div class="actions">
               <button type="submit">Consultar Ubuntu</button>
               <button id="chat-patch-cancel" type="button" class="secondary">Cancelar</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="chat-clone-dialog" class="patch-dialog" aria-labelledby="chat-clone-title">
+          <form id="chat-clone-form" class="chat-clone-form">
+            <h2 id="chat-clone-title">Clonar repositorio en el VPS</h2>
+            <p id="chat-clone-target"></p>
+            <p id="chat-clone-proposal" role="status"></p>
+            <label>Repositorio de GitHub
+              <input id="chat-clone-repo" type="url" placeholder="https://github.com/organizacion/proyecto" maxlength="230" required spellcheck="false">
+            </label>
+            <label>Rama <input id="chat-clone-branch" value="main" maxlength="120" required spellcheck="false"></label>
+            <label>Carpeta nueva en ~/orquestrator-repos/
+              <input id="chat-clone-folder" maxlength="100" required spellcheck="false">
+            </label>
+            <label id="chat-clone-password-label">Contraseña SSH opcional
+              <input id="chat-clone-password" type="password" maxlength="1022" autocomplete="off">
+            </label>
+            <div class="actions">
+              <button id="chat-clone-submit" type="submit">Confirmar y clonar</button>
+              <button id="chat-clone-cancel" type="button" class="secondary">Cancelar</button>
             </div>
           </form>
         </dialog>

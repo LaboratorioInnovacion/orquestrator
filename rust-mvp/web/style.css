@@ -194,3 +194,5 @@ summary { cursor:pointer; }
 .chat-patch-packages li { display:grid; gap:3px; border-top:1px solid #354259; padding:8px 0; }
 .chat-patch-packages small { color:#b8c4d8; }
 .desktop .chat-server, .desktop .chat-patch-report { background:#151e1d; border-color:#364b46; }
+.chat-clone-form label { margin:12px 0 0; }
+.chat-clone-form label input { margin-top:4px; }
