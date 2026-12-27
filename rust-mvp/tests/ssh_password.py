@@ -7,6 +7,7 @@ import socketserver
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -61,7 +62,12 @@ class SshHandler(socketserver.BaseRequestHandler):
                         channel.sendall(("ORQ_PATCHES_V1 " + json.dumps(report) + "\n").encode())
                     channel.send_exit_status(0)
                     channel.shutdown_write()
+                    # Keep the transport alive while OpenSSH processes the exit status
+                    # and acknowledges the channel close.
                     channel.close()
+                    deadline = time.monotonic() + 2
+                    while transport.is_active() and time.monotonic() < deadline:
+                        time.sleep(0.02)
             except (EOFError, OSError, paramiko.SSHException):
                 # Discovery and a rejected host key close the transport without a session.
                 return
@@ -111,7 +117,7 @@ def check(executable):
                     server = post("", entry)
                     path = "/" + server["id"] + "/test"
                     result = post(path, {"password": ssh.password})
-                    assert result["last_test"] == "ok", result["last_test"]
+                    assert result["last_test"] == "ok", ("correct password", result["last_test"])
                     assert ssh.auth_attempts == [("tester", ssh.password)], "credential delivery"
                     assert "password" not in result
                     patches = post("/" + server["id"] + "/patches", {"password": ssh.password})
@@ -119,16 +125,16 @@ def check(executable):
                     assert patches["inventory"]["total"] == 0
                     assert "password" not in patches
                     result = post(path, {"password": "incorrecta"})
-                    assert result["last_test"] == "authentication", result["last_test"]
+                    assert result["last_test"] == "authentication", ("incorrect password", result["last_test"])
                     attempts = len(ssh.auth_attempts)
                     result = post(path, {})
-                    assert result["last_test"] == "authentication", result["last_test"]
+                    assert result["last_test"] == "authentication", ("omitted password", result["last_test"])
                     assert len(ssh.auth_attempts) == attempts, "a previous password was reused"
                     another_key = paramiko.RSAKey.generate(2048)
                     entry["host_key"] = f"{another_key.get_name()} {another_key.get_base64()}"
                     post("/" + server["id"], entry)
                     result = post(path, {"password": ssh.password})
-                    assert result["last_test"] == "host_key", result["last_test"]
+                    assert result["last_test"] == "host_key", ("changed host key", result["last_test"])
                     assert len(ssh.auth_attempts) == attempts, "sent password to unverified host"
                 finally:
                     daemon.terminate()
