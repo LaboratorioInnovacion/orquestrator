@@ -124,6 +124,14 @@ $('chat-terminal-open').onclick = () => {
     void workbench.ssh(selected, showWorkbench, () => view === generation).catch(error => note(error.message));
   }
 };
+$('chat-workspace-open').onclick = () => {
+  const selected = session;
+  const view = generation;
+  if (selected && sessionServer) {
+    void workbench.remoteWorkspace(selected, showWorkbench, () => view === generation)
+      .catch(error => note(error.message));
+  }
+};
 function syncButtons() {
   const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
   const text = $('prompt').value.trim();

@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 
-export function setupEditor(api, directory) {
+export function setupEditor(api) {
   const section = $('workbench-editor');
   const tree = $('workbench-tree');
   const text = $('workbench-file-text');
@@ -9,6 +9,7 @@ export function setupEditor(api, directory) {
   const message = $('workbench-file-status');
   const diff = $('workbench-file-diff');
   let root;
+  let request = api;
   let current;
   let view = 0;
   let diffView = 0;
@@ -16,7 +17,7 @@ export function setupEditor(api, directory) {
   let opening = false;
 
   const dirty = () => Boolean(current && text.value !== current.text);
-  const canLeave = () => !dirty() || window.confirm('Hay cambios sin guardar. ¿Querés descartarlos?');
+  const canLeave = () => !saving && (!dirty() || window.confirm('Hay cambios sin guardar. ¿Querés descartarlos?'));
 
   function sync() {
     const editing = Boolean(current);
@@ -49,7 +50,7 @@ export function setupEditor(api, directory) {
     sync();
     message.textContent = 'Abriendo archivo…';
     try {
-      const document = await api('/workbench/file', {directory,path});
+      const document = await request('/workbench/file', {directory,path});
       if (generation !== view) return;
       clearFile();
       current = {...document,path};
@@ -73,7 +74,7 @@ export function setupEditor(api, directory) {
   async function listInto(target, path, directory, ticket) {
     target.textContent = 'Cargando…';
     try {
-      const result = await api('/workbench/files', {directory,path});
+      const result = await request('/workbench/files', {directory,path});
       if (!target.isConnected || root !== directory || ticket !== treeRevision) return;
       const rows = result.entries.map(({name, directory: folder}) => {
         const child = path ? path + '/' + name : name;
@@ -106,7 +107,7 @@ export function setupEditor(api, directory) {
       if (result.truncated || !rows.length) {
         const message = document.createElement('li');
         message.className = 'file-tree-note';
-        message.textContent = result.truncated ? 'Se muestran las primeras 500 entradas.' : 'Carpeta vacía.';
+        message.textContent = result.truncated ? 'Se muestran hasta ' + (result.limit || 500) + ' entradas.' : 'Carpeta vacía.';
         rows.push(message);
       }
       target.replaceChildren(...rows);
@@ -118,27 +119,19 @@ export function setupEditor(api, directory) {
   }
 
   let treeRevision = 0;
-  $('workbench-folder-open').onclick = () => {
-    if (saving) return;
-    const folder = directory.value.trim();
-    if (!folder) {
-      if (!root) {
-        tree.textContent = 'Ingresá la ruta absoluta de la carpeta del proyecto.';
-        section.hidden = false;
-      }
-      directory.focus();
-      return;
-    }
-    if (!canLeave()) return;
+  function openRoot(folder, transport = api, label = folder) {
+    if (!canLeave()) return false;
     view++;
     opening = false;
     const ticket = ++treeRevision;
     root = folder;
-    $('workbench-root').textContent = folder;
+    request = transport;
+    $('workbench-root').textContent = label;
     clearFile();
     section.hidden = false;
     void listInto(tree, '', root, ticket);
-  };
+    return true;
+  }
 
   async function save() {
     if (opening || saving || !current || !current.writable || !dirty()) return;
@@ -148,7 +141,7 @@ export function setupEditor(api, directory) {
     sync();
     message.textContent = 'Guardando…';
     try {
-      const saved = await api('/workbench/file', {
+      const saved = await request('/workbench/file', {
         directory:root, path:file.path, revision:file.revision, text:draft,
       }, 'PUT');
       if (current !== file) return;
@@ -172,10 +165,10 @@ export function setupEditor(api, directory) {
     diff.textContent = 'Consultando Git…';
     diff.hidden = false;
     try {
-      const result = await api('/workbench/git', {directory:root, file:file.path, view:mode});
+      const result = await request('/workbench/git', {directory:root, file:file.path, view:mode});
       if (ticket !== diffView || current !== file) return;
       diff.textContent = (result.truncated ? 'Salida recortada.\n\n' : '') +
-        (result.text || 'Sin cambios registrados por Git en esta vista. Los archivos nuevos aparecen primero en Rama y estado.');
+        (result.text || 'Sin cambios registrados por Git en esta vista. Los archivos nuevos aparecen en el estado de Git.');
     } catch (error) {
       if (ticket === diffView && current === file) diff.textContent = error.message;
     }
@@ -197,11 +190,12 @@ export function setupEditor(api, directory) {
   $('workbench-file-staged').onclick = () => void showDiff('staged');
 
   return {
-    canLeave,
+    canLeave, openRoot,
     reset() {
       view++;
       treeRevision++;
       root = undefined;
+      request = api;
       saving = false;
       opening = false;
       clearFile();

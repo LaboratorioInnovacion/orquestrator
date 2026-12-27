@@ -39,6 +39,9 @@ jobs:
             exit 1
           fi
           cat rust-tests.log
+      - name: Probar el editor SSH de Linux
+        if: runner.os == 'Linux'
+        run: python3 tests/ssh_workspace.py
       - run: cargo +stable build --locked --release
       - name: Probar contraseña con OpenSSH del sistema
         timeout-minutes: 3

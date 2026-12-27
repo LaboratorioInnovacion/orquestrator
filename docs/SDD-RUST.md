@@ -59,7 +59,19 @@ El panel admite alta, edición, eliminación y prueba explícita de conexiones, 
 
 La primera entrega integra una terminal humana local con directorio seleccionable, una terminal SSH en conversaciones vinculadas a un VPS y un panel local de estado y diffs de Git. El daemon conserva las PTY mientras están abiertas y las interfaces pueden volver a acoplarse por cursor. El motor usa un búfer en memoria de tamaño limitado. Las verificaciones de identidad SSH se comparten con el inventario y el clonado. El contexto del modelo y el terminal humano están separados.
 
-Los siguientes incrementos son el árbol de archivos y el editor, la revisión estructurada de cambios Git locales y remotos, y herramientas para que el agente inspeccione y proponga cambios en un proyecto delimitado. Las sesiones del proveedor, los perfiles de agente y el traslado del ejecutor a un VPS se validan por separado. La [comparación entre Herdr y OpenCode](INVESTIGACION-HERDR-OPENCODE.md) documenta las referencias consultadas para estas decisiones.
+**Desarrollo** integra un editor local con revisiones de archivo y un panel local para preparar cambios y confirmar commits. Los chats vinculados a servidores permiten abrir el editor en una carpeta absoluta del VPS. El editor remoto usa el mismo OpenSSH y las huellas guardadas, y envía operaciones tipadas a un auxiliar por la entrada estándar. Puede listar carpetas, abrir y guardar texto, y mostrar diffs por archivo. SQLite conserva el vínculo al VPS. La carpeta abierta y la contraseña puntual viven en memoria en la interfaz. El daemon comprueba la revisión del destino en cada operación.
+
+### Hoja de ruta del agente de desarrollo
+
+| Entrega | Recorrido que debe poder probarse |
+| --- | --- |
+| Proyecto local y SSH | Abrir archivos, editarlos y revisar diffs. La preparación y confirmación de commits desde el panel está disponible para Git local. |
+| Herramientas del agente | Asociar una carpeta al chat, buscar y leer archivos dentro de esa carpeta, proponer un parche y revisarlo antes de aplicarlo. Registrar quién aprobó el cambio y qué se aplicó. |
+| Ejecución y Git | Ejecutar compilaciones o pruebas con límites, salida en vivo y cancelación. Revisar el índice, hacer commits por SSH y confirmar el push por separado. |
+| Contexto y extensiones | Cargar instrucciones y skills versionadas del proyecto, habilitar herramientas MCP por perfil y guardar resúmenes para retomar sesiones largas. |
+| Delegación y automatización | Delegar tareas acotadas con su propio contexto, revisar sus resultados y programar ejecuciones con avisos por texto y voz. |
+
+La [comparación entre Herdr y OpenCode](INVESTIGACION-HERDR-OPENCODE.md) documenta las referencias consultadas para estas decisiones.
 
 ## Próximas entregas
 

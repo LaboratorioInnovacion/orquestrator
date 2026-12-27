@@ -2,6 +2,7 @@ use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 
 mod clone_repo;
 mod patches;
+mod workspace;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -143,6 +144,7 @@ fn valid_host(host: &str) -> bool {
 pub fn routes() -> Router<Arc<App>> {
     patches::routes()
         .merge(clone_repo::routes())
+        .merge(workspace::routes())
         .route("/servers", get(list).post(create))
         .route("/servers/discover-key", post(discover_key))
         .route("/servers/{id}", post(edit).delete(remove))

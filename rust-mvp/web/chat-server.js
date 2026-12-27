@@ -63,6 +63,7 @@ export function setupChatServer(api, onComplete) {
     $('chat-server-address').textContent = target ? address(target) : '';
     search.disabled = clone.disabled = !target || running.has(selected);
     $('chat-terminal-open').disabled = !target;
+    $('chat-workspace-open').disabled = !target;
   }
 
   async function select(id, serverId) {

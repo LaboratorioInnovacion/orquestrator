@@ -11,7 +11,92 @@ export function setupWorkbench(api) {
   const dialog = $('terminal-ssh-dialog');
   const sshPassword = $('terminal-ssh-password');
   const directory = $('workbench-directory');
-  const editor = setupEditor(api, directory);
+  const editor = setupEditor(api);
+  const remoteDialog = $('workspace-ssh-dialog');
+  const remotePath = $('workspace-ssh-path');
+  const remotePassword = $('workspace-ssh-password');
+  const closeRemote = $('workspace-ssh-close');
+  let remoteTarget;
+  let remoteVersion = 0;
+  let editorScope;
+  const directoryStatus = $('workbench-directory-status');
+
+  $('workbench-folder-open').onclick = () => {
+    const folder = directory.value.trim();
+    if (!folder) {
+      directoryStatus.textContent = 'Ingresá la ruta absoluta del proyecto local.';
+      directoryStatus.hidden = false;
+      directory.focus();
+      return;
+    }
+    if (editor.openRoot(folder)) {
+      editorScope = undefined;
+      closeRemote.hidden = true;
+      directoryStatus.hidden = true;
+    }
+  };
+
+  async function remoteWorkspace(session, showWorkspace, stillCurrent) {
+    const version = ++remoteVersion;
+    const target = await api('/sessions/' + session + '/server');
+    if (version !== remoteVersion || !stillCurrent()) return;
+    if (!target) throw new Error('El chat ya no está vinculado a un servidor.');
+    remoteTarget = {session, revision:target.revision, label:target.name + ' · ' + target.username + '@' + target.host};
+    remotePassword.value = '';
+    remotePassword.disabled = Boolean(target.via);
+    $('workspace-ssh-password-label').hidden = remotePassword.disabled;
+    $('workspace-ssh-target').textContent = remoteTarget.label + ':' + target.port +
+      (target.via ? ' · vía ' + target.via : '');
+    if (!remoteDialog.open) remoteDialog.showModal();
+    remotePath.focus();
+    $('workspace-ssh-form').onsubmit = event => {
+      event.preventDefault();
+      if (!remoteTarget || !stillCurrent()) { remoteDialog.close(); return; }
+      const {session, revision, label} = remoteTarget;
+      const password = remotePassword.value || null;
+      const folder = remotePath.value.trim();
+      if (!folder.startsWith('/')) {
+        remotePath.setCustomValidity('Ingresá una ruta absoluta del VPS, que empieza con /.');
+        remotePath.reportValidity();
+        return;
+      }
+      const scope = {};
+      let queue = Promise.resolve();
+      const transport = (route, body, method) => {
+        const {directory, path = '', file, view, revision:expected, text} = body;
+        let operation;
+        if (route === '/workbench/files') operation = {kind:'list'};
+        else if (route === '/workbench/git') operation = {kind:'diff', staged:view === 'staged'};
+        else if (method === 'PUT') operation = {kind:'save', revision:expected, text};
+        else operation = {kind:'open'};
+        const result = queue.then(() => {
+          if (editorScope !== scope) throw new Error('El proyecto SSH está cerrado.');
+          return api('/sessions/' + encodeURIComponent(session) + '/workspace', {
+            revision, password, directory, path:file ?? path, operation,
+          });
+        });
+        queue = result.catch(() => {});
+        return result;
+      };
+      if (!editor.openRoot(folder, transport, label + ' · ' + folder)) return;
+      editorScope = scope;
+      closeRemote.hidden = false;
+      directoryStatus.hidden = true;
+      remoteDialog.close();
+      showWorkspace();
+    };
+  }
+
+  remotePath.oninput = () => remotePath.setCustomValidity('');
+  directory.addEventListener('input', () => { directoryStatus.hidden = true; });
+  $('workspace-ssh-cancel').onclick = () => remoteDialog.close();
+  remoteDialog.addEventListener('close', () => { remoteTarget = undefined; remotePassword.value = ''; });
+  closeRemote.onclick = () => {
+    if (!editor.canLeave()) return;
+    editorScope = undefined;
+    editor.reset();
+    closeRemote.hidden = true;
+  };
   const entries = new Map();
   let active;
   let term;
@@ -280,6 +365,14 @@ export function setupWorkbench(api) {
     entries.clear();
     status.textContent = '';
     editor.reset();
+    remoteVersion++;
+    editorScope = undefined;
+    directoryStatus.hidden = true;
+    remoteTarget = undefined;
+    remotePassword.value = '';
+    remotePath.value = '';
+    if (remoteDialog.open) remoteDialog.close();
+    closeRemote.hidden = true;
     gitActions.reset();
     directory.value = '';
     $('workbench-git-status').textContent = '';
@@ -291,5 +384,5 @@ export function setupWorkbench(api) {
     renderTabs();
   }
 
-  return {show, hide, reset, ssh, canLeave:editor.canLeave};
+  return {show, hide, reset, ssh, remoteWorkspace, canLeave:editor.canLeave};
 }
