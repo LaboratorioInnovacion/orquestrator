@@ -37,6 +37,11 @@
           <label for="server-port">Puerto SSH</label><input id="server-port" type="number" min="1" max="65535" value="22" required>
           <label for="server-user">Usuario SSH</label><input id="server-user" maxlength="64" required spellcheck="false">
           <label for="server-jump">Bastión</label><select id="server-jump"></select>
+          <div id="server-password-field">
+            <label for="server-password">Contraseña SSH opcional</label>
+            <input id="server-password" type="password" maxlength="1022" autocomplete="off" aria-describedby="server-password-help">
+            <small id="server-password-help">Solo se usa para esta prueba. En blanco, se usan las claves locales o ssh-agent.</small>
+          </div>
           <div class="actions" id="server-trust-actions">
             <button id="server-discover" type="button">Detectar clave del host</button>
             <span id="server-key-state"></span>

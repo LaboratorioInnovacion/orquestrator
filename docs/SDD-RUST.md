@@ -1,6 +1,6 @@
 # Orquestrator en Rust
 
-Estado: hoja de ruta de `rust-prototype`. El [MVP actual](../rust-mvp/README.md) describe cómo instalarlo y probarlo. El [SDD anterior](../SDD.md) sigue siendo la referencia de la implementación TypeScript.
+Estado: hoja de ruta de `rust-prototype`. El [MVP actual](../rust-mvp/README.md) describe cómo instalarlo y probarlo. El [registro de referencias y entregas](REFERENCIAS-ORQUESTACION.md) conserva la investigación de diseño. El [SDD anterior](../SDD.md) sigue siendo la referencia de la implementación TypeScript.
 
 ## Objetivo
 
@@ -15,11 +15,11 @@ OpenCode aporta el acceso a los modelos como proveedor externo opcional. El moto
 | Daemon y sesiones | HTTP autenticado en loopback. SQLite guarda chats, ejecuciones, eventos, proyectos, borradores y decisiones de revisión. Web, escritorio y TUI detectan los cambios en la conversación abierta y retoman el flujo de eventos de la ejecución. |
 | Eventos | SSE con cursor de reanudación. El daemon escribe eventos y estado de ejecución en la misma transacción. La reconstrucción completa del estado desde el log es un objetivo de diseño posterior. |
 | Orquestación | Planes manuales o propuestos por el modelo, validación de dependencias, ejecución en paralelo, cancelación y reintento explícito. Las tareas dependientes esperan la aprobación de las entregas. |
-| Interfaces | Panel web, TUI de chat con Ratatui y escritorio Tauri v2. El escritorio comparte las vistas de chat y proyectos. |
+| Interfaces | Panel web instalable, TUI de chat con Ratatui y escritorio Tauri v2. El escritorio comparte las vistas de chat y proyectos. |
 | Proveedor | Sesiones temporales de OpenCode con herramientas nativas denegadas. El usuario vincula Codex por código de dispositivo y selecciona un modelo. |
 | Actualización de escritorio | Búsqueda y confirmación desde el panel. Requiere un manifiesto en red local y paquetes firmados con la clave pública de confianza configurada en el cliente. |
 | Memoria y perfil | Observaciones editables por proyecto, FTS5 con extractos, redacción antes de guardar y un perfil TOML de lectura con política registrada por intento. |
-| Conexiones SSH | Inventario en web y Desktop, detección de clave con confirmación de huella, prueba autenticada con OpenSSH, bastión opcional y resultado persistido. |
+| Conexiones SSH | Inventario en web y Desktop, detección de clave con confirmación de huella, prueba autenticada con OpenSSH por clave o contraseña de un solo uso en conexiones directas, bastión opcional y resultado persistido. |
 
 ## Arquitectura objetivo
 
@@ -49,7 +49,7 @@ Los procesos iniciados por el daemon pasan por un adaptador de plataforma. El MV
 
 El daemon conserva el estado por usuario en `%LOCALAPPDATA%\orquestrator-rust` en Windows y en `$XDG_DATA_HOME/orquestrator-rust` o `~/.local/share/orquestrator-rust` en Linux. Estas rutas siguen siendo las predeterminadas para mantener el acceso a la instalación existente. El usuario puede elegir otra ruta con `--data`. Una futura carpeta opcional `.orquestador/` en la raíz de un proyecto podrá alojar perfiles y políticas declarativas versionables. La base SQLite, las credenciales y el inventario personal pertenecen al daemon. En una instalación permanente, el daemon se podrá ejecutar bajo una cuenta de servicio con un directorio de datos propio.
 
-El panel **Servidores** administra varias conexiones de VPS del usuario. Cada entrada tiene un nombre, usuario, host, puerto, clave pública de host y, si corresponde, un bastión registrado. El daemon usa OpenSSH con verificación estricta de la identidad del servidor. Las claves privadas permanecen bajo el control del sistema operativo o de `ssh-agent`. La conexión por bastión usa `ProxyJump` con verificación de ambas máquinas. El registro y las comprobaciones se limitan a los destinos que da de alta el usuario.
+El panel **Servidores** administra varias conexiones de VPS del usuario. Cada entrada tiene un nombre, usuario, host, puerto, clave pública de host y, si corresponde, un bastión registrado. El daemon usa OpenSSH con verificación estricta de la identidad del servidor. Las claves privadas permanecen bajo el control del sistema operativo o de `ssh-agent`. Para conexiones directas, la contraseña opcional se solicita de nuevo para cada prueba y se mantiene en memoria durante esa operación. SQLite registra solo el resultado. La conexión por bastión usa `ProxyJump` con verificación de ambas máquinas. El registro y las comprobaciones se limitan a los destinos que da de alta el usuario.
 
 Durante el alta, OpenSSH obtiene la clave candidata del destino en un archivo temporal con la autenticación de usuario deshabilitada para ese destino. Si hay un bastión, se mantiene su verificación estricta con la clave ya guardada. El panel muestra la huella SHA‑256 para que el usuario pueda compararla y confirmarla antes de guardar el servidor.
 
@@ -57,8 +57,4 @@ El panel admite alta, edición, eliminación y prueba explícita de conexiones, 
 
 ## Próximas entregas
 
-1. Completar la CLI de operación, los controles de ejecución y su auditoría.
-2. Incorporar adaptadores externos con sesión compartida, control de identidad y eventos de ingreso. Probar que dos canales recuperan el mismo historial con el mismo identificador.
-3. Añadir comprobaciones de paquetes de Ubuntu al panel de servidores. Incorporar después los avisos por texto y voz y el flujo de aprobación de parches.
-
-Las referencias de diseño son el control central de OpenClaw, el modelo de clientes y eventos de OpenCode, los perfiles de Gentle-AI y la memoria local de Engram. La bitácora de eventos y sus proyecciones siguen el patrón descrito en el SDD compacto aportado para orch-rs.
+La prioridad actual es validar la conexión SSH, incluida la autenticación por contraseña en Desktop para Windows. Le siguen la consulta manual de parches Ubuntu, los avisos programados por texto y voz y la aplicación supervisada. La [secuencia por etapas](REFERENCIAS-ORQUESTACION.md#orden-de-entrega-y-criterio-de-prueba) registra los criterios de cada entrega. La CLI de operación y los canales externos podrán ampliar la cobertura del contrato compartido.

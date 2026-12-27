@@ -2,6 +2,12 @@ const $ = id => document.getElementById(id);
 const status = {
   ok:'Conexión SSH verificada.',
   demo:'Prueba simulada. Usá la app normal para conectar tu VPS.',
+  authentication:'El servidor rechazó la autenticación SSH. Revisá el usuario y la contraseña, o comprobá que tu clave esté autorizada en el VPS.',
+  host_key:'La clave del host no coincide o no se pudo verificar. Revisá la huella guardada del destino y, si corresponde, la del bastión.',
+  dns:'El nombre DNS no se pudo resolver desde esta computadora. Revisá la dirección o probá con la IP.',
+  refused:'El destino rechazó la conexión al puerto indicado. Revisá el puerto y si el servicio SSH está activo.',
+  unreachable:'No hay una ruta al destino SSH. Revisá la red, la VPN o el bastión.',
+  remote_command:'La sesión SSH no pudo ejecutar la comprobación. Revisá si el usuario está limitado a SFTP u otro comando.',
   failed:'La prueba SSH falló. Revisá la red, la clave de host y las credenciales SSH.',
   timeout:'La prueba SSH agotó el tiempo de espera.',
   cancelled:'Prueba cancelada.',
@@ -18,6 +24,20 @@ export function setupServers(api) {
   const save = $('server-save');
   const keyField = $('server-key');
   const discover = $('server-discover');
+  const passwordField = $('server-password');
+  const jump = $('server-jump');
+
+  function resetPassword() {
+    passwordField.value = '';
+    passwordField.disabled = Boolean(jump.value);
+    $('server-password-field').hidden = passwordField.disabled;
+  }
+
+  function takePassword() {
+    const password = passwordField.disabled ? '' : passwordField.value;
+    passwordField.value = '';
+    return password;
+  }
   const notice = message => { $('server-notice').textContent = message; };
   let items = [];
   let selected;
@@ -96,11 +116,11 @@ export function setupServers(api) {
     $('server-user').value = item?.username ?? '';
     keyField.value = item?.host_key ?? '';
     $('server-manual-key').open = false;
-    const jump = $('server-jump');
     jump.replaceChildren(new Option('Conexión directa',''), ...items
       .filter(server => !server.jump && server.id !== item?.id)
       .map(server => new Option(server.name,server.id)));
     jump.value = item?.jump ?? '';
+    resetPassword();
     test.hidden = remove.hidden = !item;
     keyState();
     updateResult();
@@ -110,6 +130,7 @@ export function setupServers(api) {
   function hide() {
     generation++;
     clearCandidate();
+    resetPassword();
     workspace.hidden = true;
   }
 
@@ -146,6 +167,7 @@ export function setupServers(api) {
       keyState();
     });
   }
+  jump.addEventListener('input', resetPassword);
   keyField.oninput = () => { clearCandidate(); keyState(); };
 
   discover.onclick = async () => {
@@ -194,6 +216,7 @@ export function setupServers(api) {
     const view = generation;
     const editor = editVersion;
     const host = $('server-host').value.trim();
+    const password = takePassword();
     save.disabled = true;
     try {
       const result = await api(selected ? '/servers/' + selected.id : '/servers',{
@@ -206,19 +229,19 @@ export function setupServers(api) {
       items = refreshed;
       if (editor === editVersion) { edit(result); notice('Servidor guardado.'); }
       else renderList();
-      void testStored(result.id);
+      void testStored(result.id, password);
     } catch (error) { if (view === generation && editor === editVersion) notice(error.message); }
     finally { if (view === generation && editor === editVersion) save.disabled = false; }
   };
 
-  async function testStored(id) {
+  async function testStored(id, password) {
     const running = inFlight;
     if (running.has(id)) return;
     running.add(id);
     if (selected?.id === id) updateResult();
     renderList();
     try {
-      const result = await api('/servers/' + id + '/test',{});
+      const result = await api('/servers/' + id + '/test', password ? {password} : {});
       if (running !== inFlight) return;
       items = items.map(item => item.id === id ? result : item);
       if (selected?.id === id) selected = result;
@@ -232,7 +255,7 @@ export function setupServers(api) {
       }
     }
   }
-  test.onclick = () => { if (selected) void testStored(selected.id); };
+  test.onclick = () => { if (selected) void testStored(selected.id, takePassword()); };
 
   remove.onclick = async () => {
     const id = selected.id;

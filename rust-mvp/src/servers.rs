@@ -1,7 +1,7 @@
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -10,13 +10,20 @@ use std::{
     collections::HashSet,
     fmt::Write,
     fs, io,
+    io::{Read, Write as IoWrite},
     net::IpAddr,
     path::PathBuf,
     process::{ExitStatus, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{process::Command, time};
+use subtle::ConstantTimeEq;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    process::Command,
+    time,
+};
 use uuid::Uuid;
 
 #[derive(Deserialize, Serialize)]
@@ -134,7 +141,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/servers", get(list).post(create))
         .route("/servers/discover-key", post(discover_key))
         .route("/servers/{id}", post(edit).delete(remove))
-        .route("/servers/{id}/test", post(test))
+        .route(
+            "/servers/{id}/test",
+            post(test).layer(DefaultBodyLimit::max(8192)),
+        )
 }
 
 async fn list(State(app): State<Arc<App>>) -> Api<Json<Vec<Server>>> {
@@ -190,7 +200,25 @@ async fn remove(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json
     Ok(Json(json!({"removed":true})))
 }
 
-async fn test(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<Server>> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestInput {
+    password: Option<String>,
+}
+
+async fn test(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    input: Option<Json<TestInput>>,
+) -> Api<Json<Server>> {
+    let password = input.and_then(|Json(input)| input.password);
+    if password.as_deref().is_some_and(|password| {
+        password.is_empty() || password.len() > 1022 || password.contains(['\r', '\n', '\0'])
+    }) {
+        return Err(bad(
+            "Ingresá una contraseña SSH de hasta 1022 bytes, en una sola línea.",
+        ));
+    }
     let (target, relay, _running) = {
         let mut busy = app.server_tests.0.lock().unwrap();
         if busy.len() >= 4 || busy.contains(&id) {
@@ -203,6 +231,11 @@ async fn test(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<S
             Some(jump) => Some(app.db.server(jump)?.ok_or_else(missing)?.target),
             None => None,
         };
+        if password.is_some() && relay.is_some() {
+            return Err(bad(
+                "La prueba con contraseña está disponible para conexiones directas. Para usar un bastión, autenticá con una clave SSH.",
+            ));
+        }
         busy.insert(id.clone());
         (
             target,
@@ -218,7 +251,7 @@ async fn test(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<S
     } else {
         tokio::select! {
             _ = app.shutdown.cancelled() => "cancelled",
-            state = probe(&target, relay.as_ref()) => state,
+            state = probe(&target, relay.as_ref(), password.as_deref()) => state,
         }
     };
     Ok(Json(app.db.record_server_test(&id, result)?))
@@ -372,14 +405,95 @@ enum SshFailure {
     Local,
 }
 
-async fn exchange(dir: &tempfile::TempDir, args: &[&str]) -> Result<ExitStatus, SshFailure> {
+const ASKPASS_CHANNEL: &str = "ORQUESTOR_SSH_ASKPASS_CHANNEL";
+const ASKPASS_TOKEN: &str = "ORQUESTOR_SSH_ASKPASS_TOKEN";
+
+// OpenSSH launches this same executable as its password prompt helper.
+// The environment carries a one-use capability. The secret travels over loopback.
+pub fn askpass() -> Option<io::Result<()>> {
+    let address = std::env::var(ASKPASS_CHANNEL).ok()?;
+    Some((|| {
+        let port: u16 = address.parse().map_err(io::Error::other)?;
+        let token = std::env::var(ASKPASS_TOKEN).map_err(io::Error::other)?;
+        let limit = Some(Duration::from_secs(3));
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let mut stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3))?;
+        stream.set_read_timeout(limit)?;
+        stream.set_write_timeout(limit)?;
+        stream.write_all(token.as_bytes())?;
+        let mut secret = Vec::new();
+        stream.take(1023).read_to_end(&mut secret)?;
+        if secret.last() != Some(&b'\n') {
+            return Err(io::Error::other("Canal SSH incompleto"));
+        }
+        io::stdout().lock().write_all(&secret)
+    })())
+}
+
+struct PasswordPrompt {
+    listener: TcpListener,
+    token: String,
+}
+
+impl PasswordPrompt {
+    async fn new() -> io::Result<Self> {
+        Ok(Self {
+            listener: TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?,
+            token: crate::random_token(),
+        })
+    }
+
+    fn configure(&self, ssh: &mut Command) -> io::Result<()> {
+        ssh.args([
+            "-o",
+            "BatchMode=no",
+            "-o",
+            "PasswordAuthentication=yes",
+            "-o",
+            "PreferredAuthentications=password",
+            "-o",
+            "PubkeyAuthentication=no",
+            "-o",
+            "NumberOfPasswordPrompts=1",
+        ])
+        .env("SSH_ASKPASS", std::env::current_exe()?)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env(
+            ASKPASS_CHANNEL,
+            self.listener.local_addr()?.port().to_string(),
+        )
+        .env(ASKPASS_TOKEN, &self.token);
+        Ok(())
+    }
+
+    async fn reply(&self, password: &str) -> io::Result<()> {
+        let (mut stream, _) = self.listener.accept().await?;
+        let mut token = vec![0; self.token.len()];
+        time::timeout(Duration::from_secs(3), stream.read_exact(&mut token)).await??;
+        if !bool::from(token.ct_eq(self.token.as_bytes())) {
+            return Err(io::Error::other("Canal SSH no autorizado"));
+        }
+        stream.write_all(password.as_bytes()).await?;
+        stream.write_all(b"\n").await?;
+        stream.shutdown().await
+    }
+}
+
+async fn exchange(
+    dir: &tempfile::TempDir,
+    args: &[&str],
+    prompt: Option<&PasswordPrompt>,
+) -> Result<(ExitStatus, Vec<u8>), SshFailure> {
     let mut ssh = Command::new(ssh_program("ssh"));
-    ssh.current_dir(dir.path())
-        .args(["-F", "ssh_config"])
-        .args(args)
+    ssh.current_dir(dir.path()).args(["-F", "ssh_config"]);
+    if let Some(prompt) = prompt {
+        prompt.configure(&mut ssh).map_err(|_| SshFailure::Local)?;
+    }
+    ssh.args(args)
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut process = ssh.spawn().map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
@@ -388,8 +502,22 @@ async fn exchange(dir: &tempfile::TempDir, args: &[&str]) -> Result<ExitStatus, 
             SshFailure::Local
         }
     })?;
-    match time::timeout(Duration::from_secs(18), process.wait()).await {
-        Ok(result) => result.map_err(|_| SshFailure::Local),
+    let mut stderr = process.stderr.take().ok_or(SshFailure::Local)?;
+    let diagnostics = async {
+        let mut first = Vec::new();
+        (&mut stderr)
+            .take(16 * 1024)
+            .read_to_end(&mut first)
+            .await?;
+        tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await?;
+        Ok(first)
+    };
+    match time::timeout(Duration::from_secs(18), async {
+        tokio::try_join!(process.wait(), diagnostics)
+    })
+    .await
+    {
+        Ok(result) => result.map_err(|_: io::Error| SshFailure::Local),
         Err(_) => {
             let _ = process.kill().await;
             Err(SshFailure::Timeout)
@@ -397,13 +525,72 @@ async fn exchange(dir: &tempfile::TempDir, args: &[&str]) -> Result<ExitStatus, 
     }
 }
 
-async fn probe(target: &ServerInput, relay: Option<&ServerInput>) -> &'static str {
+fn classify_failure(stderr: &[u8]) -> &'static str {
+    let output = String::from_utf8_lossy(stderr);
+    let lines = output
+        .lines()
+        .map(|line| line.trim().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    if lines
+        .iter()
+        .any(|line| line == "host key verification failed.")
+    {
+        "host_key"
+    } else if lines
+        .iter()
+        .any(|line| line.contains(": permission denied (") && line.ends_with(")."))
+    {
+        "authentication"
+    } else if lines
+        .iter()
+        .any(|line| line.starts_with("ssh: could not resolve hostname "))
+    {
+        "dns"
+    } else if lines.iter().any(|line| {
+        line.starts_with("ssh: connect to host ") && line.ends_with(": connection refused")
+    }) {
+        "refused"
+    } else if lines.iter().any(|line| {
+        line.starts_with("ssh: connect to host ")
+            && (line.ends_with(": connection timed out") || line.ends_with(": operation timed out"))
+    }) {
+        "timeout"
+    } else if lines.iter().any(|line| {
+        line.starts_with("ssh: connect to host ")
+            && (line.ends_with(": no route to host") || line.ends_with(": network is unreachable"))
+    }) {
+        "unreachable"
+    } else {
+        "failed"
+    }
+}
+
+async fn probe(
+    target: &ServerInput,
+    relay: Option<&ServerInput>,
+    password: Option<&str>,
+) -> &'static str {
     let Ok(dir) = ssh_config(target, relay, false) else {
         return "local_error";
     };
-    match exchange(&dir, &["-nT", "orq-target", "true"]).await {
-        Ok(result) if result.success() => "ok",
-        Ok(_) => "failed",
+    let args = ["-nT", "orq-target", "true"];
+    let outcome = if let Some(password) = password {
+        let Ok(prompt) = PasswordPrompt::new().await else {
+            return "local_error";
+        };
+        let attempt = exchange(&dir, &args, Some(&prompt));
+        tokio::pin!(attempt);
+        tokio::select! {
+            result = &mut attempt => result,
+            _ = prompt.reply(password) => attempt.await,
+        }
+    } else {
+        exchange(&dir, &args, None).await
+    };
+    match outcome {
+        Ok((status, _)) if status.success() => "ok",
+        Ok((status, stderr)) if status.code() == Some(255) => classify_failure(&stderr),
+        Ok(_) => "remote_command",
         Err(SshFailure::ClientMissing) => "client_missing",
         Err(SshFailure::Timeout) => "timeout",
         Err(SshFailure::Local) => "local_error",
@@ -415,7 +602,7 @@ async fn read_host_key(target: &ServerInput, relay: Option<&ServerInput>) -> Api
     let dir = ssh_config(target, relay, true).map_err(|_| local())?;
     // OpenSSH records the candidate during key exchange. The destination receives
     // no user credentials or command, and the bastion only uses its pinned key.
-    let attempt = exchange(&dir, &["-nNT", "orq-target"]).await;
+    let attempt = exchange(&dir, &["-nNT", "orq-target"], None).await;
     if matches!(attempt, Err(SshFailure::ClientMissing)) {
         return Err(unavailable(
             "Activá el cliente OpenSSH del sistema para detectar la clave.",

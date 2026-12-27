@@ -675,6 +675,9 @@ async fn spawn_provider(bin: &Path, data: &Path) -> io::Result<(OpenCode, Child)
 
 #[tokio::main]
 async fn main() {
+    if let Some(result) = servers::askpass() {
+        std::process::exit(i32::from(result.is_err()));
+    }
     if let Err(error) = serve().await {
         eprintln!("Orquestrator: {error}");
         std::process::exit(1);
