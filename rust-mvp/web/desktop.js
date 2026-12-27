@@ -31,7 +31,7 @@ function startDesktop() {
 
   const updatePanel = document.createElement('dialog');
   updatePanel.className = 'desktop-palette';
-  updatePanel.setAttribute('aria-label', 'Actualización local');
+  updatePanel.setAttribute('aria-label', 'Actualización de Orquestrator');
   const status = create('p', '');
   status.setAttribute('role', 'status');
   const accept = create('button', 'Instalar');
@@ -55,7 +55,23 @@ function startDesktop() {
   const keyLabel = create('label','Clave pública de firma');
   endpointLabel.append(endpoint);
   keyLabel.append(key);
-  config.append(endpointLabel,keyLabel,create('button','Guardar servidor'));
+  const restore = create('button', 'Restaurar canal predeterminado');
+  restore.type = 'button';
+  restore.className = 'secondary';
+  restore.hidden = true;
+  config.append(endpointLabel, keyLabel, create('button', 'Guardar servidor'), restore);
+  restore.onclick = async () => {
+    restore.disabled = true;
+    try {
+      await api('/desktop/update-config', undefined, 'DELETE');
+      config.hidden = true;
+      update.click();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      restore.disabled = false;
+    }
+  };
   const configure = create('button','Configurar servidor');
   configure.type = 'button';
   configure.className = 'secondary';
@@ -66,6 +82,7 @@ function startDesktop() {
       const data = await api('/desktop/update-config');
       endpoint.value = data?.endpoint ?? '';
       key.value = data?.public_key ?? '';
+      restore.hidden = !data;
       config.hidden = false;
       endpoint.focus();
     } catch (error) { status.textContent = error.message; }

@@ -192,12 +192,7 @@ async fn update_button(
             );
         }
     } else {
-        status(
-            handle,
-            "Buscando actualizaciones en la red local…",
-            false,
-            true,
-        );
+        status(handle, "Buscando actualizaciones…", false, true);
         *runtime.pending.lock().await = None;
         match updates::find(handle, data).await {
             Ok(Some(update)) => {
@@ -212,7 +207,7 @@ async fn update_button(
             }
             Ok(None) => status(
                 handle,
-                "Ya tenés la versión más reciente del servidor local.",
+                "Ya tenés la versión más reciente del canal configurado.",
                 false,
                 false,
             ),

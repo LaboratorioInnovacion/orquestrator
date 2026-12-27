@@ -1,0 +1,87 @@
+name: Instalador Windows de Orquestrator
+on:
+  push:
+    branches: [rust-prototype]
+    tags: ['desktop-v*']
+    paths:
+      - '.github/workflows/desktop-release.yml'
+      - 'rust-mvp/desktop/**'
+      - 'rust-mvp/src/update_config.rs'
+      - 'rust-mvp/desktop-release.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-mvp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validar el origen de la publicación
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/rust-prototype
+          if ($LASTEXITCODE -ne 0) { throw 'La etiqueta debe pertenecer a rust-prototype.' }
+      - name: Comprobar disponibilidad de la firma oficial
+        if: github.ref_type != 'tag'
+        env:
+          SIGNING_CONFIGURED: ${{ vars.ORQUESTRATOR_UPDATE_PUBLIC_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if ($env:SIGNING_CONFIGURED -eq 'true') {
+            'Firma oficial configurada.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            Write-Warning 'Falta la variable pública o el secreto de firma de la publicación oficial.'
+          }
+      - name: Preparar ejecutables
+        run: |
+          cargo build --locked --release --bin orquestrator-rust --bin orquestrator-tui
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación de los ejecutables auxiliares.' }
+          New-Item -ItemType Directory desktop/package-sidecars
+          Copy-Item target/release/orquestrator-rust.exe, target/release/orquestrator-tui.exe, OPENCODE-LICENSE.txt desktop/package-sidecars/
+          npm pack opencode-windows-x64-baseline@1.19.6
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo obtener OpenCode.' }
+          tar -xzf opencode-windows-x64-baseline-1.19.6.tgz package/bin/opencode.exe
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo extraer OpenCode.' }
+          Copy-Item package/bin/opencode.exe desktop/package-sidecars/
+          npm install --prefix "$env:RUNNER_TEMP/tauri-cli" --no-audit --no-fund --no-save --ignore-scripts @tauri-apps/cli@2.13.1
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar la CLI de Tauri.' }
+      - name: Compilar el instalador con firma de prueba
+        if: github.ref_type != 'tag'
+        run: ./desktop-release.ps1 -TestSigning
+      - name: Compilar el instalador oficial firmado
+        if: github.ref_type == 'tag'
+        env:
+          ORQUESTRATOR_UPDATE_PUBLIC_KEY: ${{ vars.ORQUESTRATOR_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./desktop-release.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: desktop-windows-firmado
+          path: rust-mvp/desktop-release/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows-firmado
+          path: desktop-release
+      - name: Publicar instalador y manifiesto juntos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" desktop-release/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest

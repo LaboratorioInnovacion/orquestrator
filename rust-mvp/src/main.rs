@@ -553,6 +553,16 @@ async fn save_desktop_config(
     Ok(Json(json!({"saved":true})))
 }
 
+async fn clear_desktop_config(State(app): State<Arc<App>>) -> Api<Json<Value>> {
+    orquestrator_rust::update_config::Config::clear(&app.update_dir).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "No se pudo quitar la configuración local.",
+        )
+    })?;
+    Ok(Json(json!({"cleared":true})))
+}
+
 fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .merge(projects::routes())
@@ -562,7 +572,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/interface", get(interface))
         .route(
             "/desktop/update-config",
-            get(desktop_config).post(save_desktop_config),
+            get(desktop_config)
+                .post(save_desktop_config)
+                .delete(clear_desktop_config),
         )
         .route("/local/shutdown", post(close_local))
         .route("/settings", get(settings))

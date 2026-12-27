@@ -87,9 +87,21 @@ Se tomó como referencia la [pantalla inicial, el tema de la TUI y la distribuci
 
 En Linux instalá WebKitGTK 4.1 para ejecutar el escritorio. Para compilarlo necesitás los paquetes de desarrollo de GTK y WebKitGTK que aparecen en el workflow. La TUI y el panel web pueden usarse por separado.
 
-### Actualización del escritorio por LAN
+### Actualizar Orquestrator Desktop
 
-El botón **Buscar actualización** consulta un manifiesto en la red local y ofrece **Instalar** si existe una versión más reciente. Desde ese diálogo, **Configurar servidor** permite ingresar la URL del manifiesto y la clave pública. La app los guarda en `desktop-update.json` dentro de la carpeta de datos. Ejemplo para Windows, en `%LOCALAPPDATA%\orquestrator-rust`:
+En Windows x64, instalá una vez el instalador oficial desde **Releases** del repositorio. Las compilaciones oficiales incorporan la clave pública de firma y consultan el manifiesto de GitHub Releases. Abrí **Buscar actualización** y pulsá **Instalar** si hay una versión nueva. La app comprueba la firma y la versión del instalador antes de ejecutarlo. Los chats y la vinculación de Codex se conservan en la carpeta de datos del usuario.
+
+Si configuraste un servidor de tu red local, se mantiene como canal preferido. Para quitarlo, abrí **Configurar servidor → Restaurar canal predeterminado**. Las compilaciones de prueba del ZIP de CI ofrecen la opción LAN.
+
+#### Publicar instaladores oficiales
+
+Un administrador del repositorio configura la variable de Actions `ORQUESTRATOR_UPDATE_PUBLIC_KEY` con la clave pública de Tauri y el secreto `TAURI_SIGNING_PRIVATE_KEY` con la clave privada. Si la clave tiene contraseña, configura también `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` como secreto. Conservá la misma clave de firma entre versiones y guardá una copia segura de la clave privada.
+
+En cada lanzamiento, actualizá la versión en `desktop/tauri.conf.json`, `desktop/Cargo.toml` y `desktop/Cargo.lock`. Publicá una etiqueta `desktop-v<versión>` sobre un commit de `rust-prototype`. El workflow **Instalador Windows de Orquestrator** genera el instalador NSIS firmado y publica el instalador y su manifiesto en GitHub Releases. Al verificar cambios del flujo en la rama, el workflow usa una clave temporal de prueba.
+
+#### Actualización del escritorio por LAN
+
+Cuando configurás un servidor local, **Buscar actualización** consulta ese manifiesto y ofrece **Instalar** si existe una versión más reciente. Desde ese diálogo, **Configurar servidor** permite ingresar la URL del manifiesto y la clave pública. La app los guarda en `desktop-update.json` dentro de la carpeta de datos. Ejemplo para Windows, en `%LOCALAPPDATA%\orquestrator-rust`:
 
 ```json
 {
