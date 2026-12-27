@@ -1,9 +1,12 @@
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
+
+mod patches;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
     routing::{get, post},
 };
+pub use patches::{PatchInventory, PatchReport};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -137,7 +140,7 @@ fn valid_host(host: &str) -> bool {
 }
 
 pub fn routes() -> Router<Arc<App>> {
-    Router::new()
+    patches::routes()
         .route("/servers", get(list).post(create))
         .route("/servers/discover-key", post(discover_key))
         .route("/servers/{id}", post(edit).delete(remove))
@@ -206,11 +209,7 @@ struct TestInput {
     password: Option<String>,
 }
 
-async fn test(
-    State(app): State<Arc<App>>,
-    Path(id): Path<String>,
-    input: Option<Json<TestInput>>,
-) -> Api<Json<Server>> {
+fn test_password(input: Option<Json<TestInput>>) -> Api<Option<String>> {
     let password = input.and_then(|Json(input)| input.password);
     if password.as_deref().is_some_and(|password| {
         password.is_empty() || password.len() > 1022 || password.contains(['\r', '\n', '\0'])
@@ -219,33 +218,48 @@ async fn test(
             "Ingresá una contraseña SSH de hasta 1022 bytes, en una sola línea.",
         ));
     }
-    let (target, relay, _running) = {
-        let mut busy = app.server_tests.0.lock().unwrap();
-        if busy.len() >= 4 || busy.contains(&id) {
-            return Err(conflict(
-                "Ya hay una prueba de este servidor o cuatro pruebas en curso.",
-            ));
-        }
-        let target = app.db.server(&id)?.ok_or_else(missing)?.target;
-        let relay = match target.jump.as_deref() {
-            Some(jump) => Some(app.db.server(jump)?.ok_or_else(missing)?.target),
-            None => None,
-        };
-        if password.is_some() && relay.is_some() {
-            return Err(bad(
-                "La prueba con contraseña está disponible para conexiones directas. Para usar un bastión, autenticá con una clave SSH.",
-            ));
-        }
-        busy.insert(id.clone());
-        (
-            target,
-            relay,
-            ActiveTest {
-                tests: &app.server_tests,
-                id: id.clone(),
-            },
-        )
+    Ok(password)
+}
+
+fn start_operation<'a>(
+    app: &'a App,
+    id: &str,
+    use_password: bool,
+) -> Api<(ServerInput, Option<ServerInput>, ActiveTest<'a>)> {
+    let mut busy = app.server_tests.0.lock().unwrap();
+    if busy.len() >= 4 || busy.contains(id) {
+        return Err(conflict(
+            "Ya hay una prueba de este servidor o cuatro pruebas en curso.",
+        ));
+    }
+    let target = app.db.server(id)?.ok_or_else(missing)?.target;
+    let relay = match target.jump.as_deref() {
+        Some(jump) => Some(app.db.server(jump)?.ok_or_else(missing)?.target),
+        None => None,
     };
+    if use_password && relay.is_some() {
+        return Err(bad(
+            "La prueba con contraseña está disponible para conexiones directas. Para usar un bastión, autenticá con una clave SSH.",
+        ));
+    }
+    busy.insert(id.to_owned());
+    Ok((
+        target,
+        relay,
+        ActiveTest {
+            tests: &app.server_tests,
+            id: id.to_owned(),
+        },
+    ))
+}
+
+async fn test(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    input: Option<Json<TestInput>>,
+) -> Api<Json<Server>> {
+    let password = test_password(input)?;
+    let (target, relay, _running) = start_operation(&app, &id, password.is_some())?;
     let result = if matches!(app.provider, Provider::Demo) {
         "demo"
     } else {
@@ -479,11 +493,18 @@ impl PasswordPrompt {
     }
 }
 
+struct SshOutput {
+    status: ExitStatus,
+    diagnostics: Vec<u8>,
+    stdout: Vec<u8>,
+}
+
 async fn exchange(
     dir: &tempfile::TempDir,
     args: &[&str],
     prompt: Option<&PasswordPrompt>,
-) -> Result<(ExitStatus, Vec<u8>), SshFailure> {
+    script: Option<&[u8]>,
+) -> Result<SshOutput, SshFailure> {
     let mut ssh = Command::new(ssh_program("ssh"));
     ssh.current_dir(dir.path()).args(["-F", "ssh_config"]);
     if let Some(prompt) = prompt {
@@ -491,8 +512,16 @@ async fn exchange(
     }
     ssh.args(args)
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdin(if script.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(if script.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut process = ssh.spawn().map_err(|error| {
@@ -503,6 +532,8 @@ async fn exchange(
         }
     })?;
     let mut stderr = process.stderr.take().ok_or(SshFailure::Local)?;
+    let mut stdin = process.stdin.take();
+    let mut stdout = process.stdout.take();
     let diagnostics = async {
         let mut first = Vec::new();
         (&mut stderr)
@@ -512,8 +543,34 @@ async fn exchange(
         tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await?;
         Ok(first)
     };
-    match time::timeout(Duration::from_secs(18), async {
-        tokio::try_join!(process.wait(), diagnostics)
+    let transfer = async move {
+        if let (Some(script), Some(mut stdin)) = (script, stdin.take())
+            && let Err(error) = stdin.write_all(script).await
+            && error.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(error);
+        }
+        Ok(())
+    };
+    let data = async {
+        let mut bytes = Vec::new();
+        if let Some(stdout) = stdout.take() {
+            stdout.take(512 * 1024 + 1).read_to_end(&mut bytes).await?;
+            if bytes.len() > 512 * 1024 {
+                return Err(io::Error::other("Salida SSH demasiado grande"));
+            }
+        }
+        Ok(bytes)
+    };
+    let timeout = if script.is_some() { 45 } else { 18 };
+    match time::timeout(Duration::from_secs(timeout), async {
+        let (status, diagnostics, stdout, ()) =
+            tokio::try_join!(process.wait(), diagnostics, data, transfer)?;
+        Ok(SshOutput {
+            status,
+            diagnostics,
+            stdout,
+        })
     })
     .await
     {
@@ -565,31 +622,35 @@ fn classify_failure(stderr: &[u8]) -> &'static str {
     }
 }
 
-async fn probe(
+async fn run_operation(
     target: &ServerInput,
     relay: Option<&ServerInput>,
     password: Option<&str>,
-) -> &'static str {
-    let Ok(dir) = ssh_config(target, relay, false) else {
-        return "local_error";
+    script: Option<&[u8]>,
+) -> Result<SshOutput, SshFailure> {
+    let dir = ssh_config(target, relay, false).map_err(|_| SshFailure::Local)?;
+    let args: &[&str] = if script.is_some() {
+        &["-T", "orq-target", "/usr/bin/python3 -I -"]
+    } else {
+        &["-nT", "orq-target", "true"]
     };
-    let args = ["-nT", "orq-target", "true"];
-    let outcome = if let Some(password) = password {
-        let Ok(prompt) = PasswordPrompt::new().await else {
-            return "local_error";
-        };
-        let attempt = exchange(&dir, &args, Some(&prompt));
+    if let Some(password) = password {
+        let prompt = PasswordPrompt::new().await.map_err(|_| SshFailure::Local)?;
+        let attempt = exchange(&dir, args, Some(&prompt), script);
         tokio::pin!(attempt);
         tokio::select! {
             result = &mut attempt => result,
             _ = prompt.reply(password) => attempt.await,
         }
     } else {
-        exchange(&dir, &args, None).await
-    };
+        exchange(&dir, args, None, script).await
+    }
+}
+
+fn outcome_status(outcome: &Result<SshOutput, SshFailure>) -> &'static str {
     match outcome {
-        Ok((status, _)) if status.success() => "ok",
-        Ok((status, stderr)) if status.code() == Some(255) => classify_failure(&stderr),
+        Ok(result) if result.status.success() => "ok",
+        Ok(result) if result.status.code() == Some(255) => classify_failure(&result.diagnostics),
         Ok(_) => "remote_command",
         Err(SshFailure::ClientMissing) => "client_missing",
         Err(SshFailure::Timeout) => "timeout",
@@ -597,12 +658,20 @@ async fn probe(
     }
 }
 
+async fn probe(
+    target: &ServerInput,
+    relay: Option<&ServerInput>,
+    password: Option<&str>,
+) -> &'static str {
+    outcome_status(&run_operation(target, relay, password, None).await)
+}
+
 async fn read_host_key(target: &ServerInput, relay: Option<&ServerInput>) -> Api<HostKey> {
     let local = || unavailable("No se pudo preparar la detección de la clave SSH.");
     let dir = ssh_config(target, relay, true).map_err(|_| local())?;
     // OpenSSH records the candidate during key exchange. The destination receives
     // no user credentials or command, and the bastion only uses its pinned key.
-    let attempt = exchange(&dir, &["-nNT", "orq-target"], None).await;
+    let attempt = exchange(&dir, &["-nNT", "orq-target"], None, None).await;
     if matches!(attempt, Err(SshFailure::ClientMissing)) {
         return Err(unavailable(
             "Activá el cliente OpenSSH del sistema para detectar la clave.",

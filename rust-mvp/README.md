@@ -26,6 +26,15 @@ Si tu VPS usa contraseña, completá **Contraseña SSH opcional** y pulsá **Gua
 
 La detección usa OpenSSH del sistema para leer la clave candidata en una conexión temporal. La clave se incorpora al registro cuando guardás. La prueba usa las identidades de `ssh-agent` o de la carpeta SSH local y verifica las claves del destino y del bastión. En Windows activá la característica opcional **Cliente OpenSSH** si la app indica que falta. La demo simula la detección y el resultado de la prueba.
 
+
+### Buscar parches de Ubuntu por SSH
+
+Seleccioná un VPS en **Servidores → Buscar parches → Consultar Ubuntu**. Para una conexión directa podés escribir la contraseña solo para la consulta. La app usa Python 3 y `python3-apt` en el VPS para leer el estado instalado y los índices de seguridad que APT ya tiene. La consulta prescinde de sudo y no refresca los repositorios ni instala paquetes.
+
+El panel distingue la versión instalada, la versión del repositorio de seguridad y la candidata de APT cuando difieren. Muestra la fecha del índice de seguridad más antiguo y avisa si tiene más de 72 h. Ese dato describe los archivos locales, por lo que una consulta reciente puede usar información de repositorios antigua. Un VPS sin índices de seguridad disponibles devuelve un error explícito.
+
+El último informe se conserva en SQLite por servidor. **Abrir informe en el chat** prepara un borrador que podés revisar antes de enviarlo al modelo. La demo permite probar los pasos sin conectarse a un VPS. La programación diaria y la aplicación de parches quedan para entregas posteriores.
+
 ## Generar un plan desde un objetivo
 
 1. Abrí **Proyectos → Nuevo proyecto**, escribí el nombre y el objetivo, y pulsá **Generar borrador**.

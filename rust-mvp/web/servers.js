@@ -15,7 +15,8 @@ const status = {
   local_error:'No se pudo iniciar la prueba SSH.'
 };
 
-export function setupServers(api) {
+export function setupServers(api, openPatchChat) {
+  const patches = setupPatches(api, openPatchChat);
   const workspace = $('server-workspace');
   const form = $('server-form');
   const list = $('server-list');
@@ -105,6 +106,7 @@ export function setupServers(api) {
     editVersion++;
     clearCandidate();
     selected = item;
+    patches.select(item);
     form.hidden = false;
     $('server-save').disabled = false;
     remove.disabled = false;
@@ -132,10 +134,12 @@ export function setupServers(api) {
     clearCandidate();
     resetPassword();
     workspace.hidden = true;
+    patches.select();
   }
 
   function reset() {
     hide();
+    patches.reset();
     items = [];
     selected = undefined;
     inFlight = new Set();
@@ -273,4 +277,119 @@ export function setupServers(api) {
     finally { if (view === generation && editor === editVersion) remove.disabled = false; }
   };
   return {show,hide,reset};
+}
+
+
+function setupPatches(api, openChat) {
+  const panel = $('patch-panel');
+  const search = $('patch-search');
+  const dialog = $('patch-dialog');
+  const password = $('patch-password');
+  let selected;
+  let report;
+  let revision = 0;
+  const running = new Map();
+  const status = message => { $('patch-status').textContent = message; };
+
+  function render(result) {
+    report = result;
+    $('patch-report').hidden = !result;
+    $('patch-packages').replaceChildren();
+    if (!result) return;
+    const {inventory, demo, checked_at: checkedAt} = result;
+    const {total, packages, ubuntu, oldest_index: indexAt} = inventory;
+    const count = total === 0 ? 'APT no indica actualizaciones de seguridad elegibles.'
+      : total === 1 ? '1 paquete con actualización de seguridad'
+      : total + ' paquetes con actualizaciones de seguridad';
+    $('patch-count').textContent = (demo ? 'Resultado simulado · ' : '') + count;
+    const when = new Intl.DateTimeFormat('es', {dateStyle:'medium', timeStyle:'short'});
+    $('patch-dates').textContent = 'Ubuntu ' + ubuntu + ' · Consulta ' + when.format(new Date(checkedAt));
+    const age = new Date(checkedAt).getTime() - indexAt * 1000;
+    const date = 'Índice de seguridad más antiguo · ' + when.format(new Date(indexAt * 1000));
+    let freshness = age > 72 * 3600 * 1000 ? date + '. Tiene más de 72 h. Puede haber parches más recientes.' : date;
+    if (packages.length < total) freshness += ' Se muestran los primeros ' + packages.length + ' paquetes.';
+    $('patch-freshness').textContent = freshness;
+    $('patch-packages').replaceChildren(...packages.map(patch => {
+      const row = document.createElement('li');
+      const title = document.createElement('strong');
+      const versions = document.createElement('span');
+      const source = document.createElement('small');
+      title.textContent = patch.package;
+      versions.textContent = 'Instalada ' + patch.installed + ' → Seguridad ' + patch.security;
+      source.textContent = patch.origins.join(', ') + (patch.candidate !== patch.security ? ' · Candidata APT ' + patch.candidate : '');
+      row.append(title, versions, source);
+      return row;
+    }));
+  }
+
+  async function select(item) {
+    const view = ++revision;
+    if (dialog.open) dialog.close();
+    password.value = '';
+    selected = item;
+    panel.hidden = !item;
+    render(null);
+    if (!item) return;
+    $('patch-server').textContent = item.name;
+    const ticket = running.get(item.id);
+    search.disabled = Boolean(ticket);
+    status(search.disabled ? 'Consultando índices APT por SSH…' : 'Consultá las actualizaciones que Ubuntu ya tiene en sus índices.');
+    try {
+      const result = await api('/servers/' + item.id + '/patches');
+      if (view === revision && ticket === running.get(item.id)) {
+        render(result);
+        if (result && !ticket) status('');
+      }
+    } catch (error) { if (view === revision) status(error.message); }
+  }
+
+  search.onclick = () => {
+    if (!selected || running.has(selected.id)) return;
+    password.value = '';
+    password.disabled = Boolean(selected.jump);
+    $('patch-password-label').hidden = password.disabled;
+    $('patch-dialog-target').textContent = selected.name;
+    dialog.showModal();
+  };
+  $('patch-cancel').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => { password.value = ''; });
+
+  $('patch-form').onsubmit = async event => {
+    event.preventDefault();
+    if (!selected || running.has(selected.id)) return;
+    const id = selected.id;
+    const ticket = {};
+    const secret = password.disabled ? '' : password.value;
+    password.value = '';
+    dialog.close();
+    revision++;
+    running.set(id, ticket);
+    search.disabled = true;
+    status('Consultando índices APT por SSH…');
+    try {
+      const result = await api('/servers/' + id + '/patches', secret ? {password:secret} : {});
+      if (selected?.id === id && running.get(id) === ticket) {
+        render(result);
+        status('Consulta completada.');
+      }
+    } catch (error) {
+      if (selected?.id === id && running.get(id) === ticket) {
+        status(error.message + (report ? ' Se conserva el informe anterior.' : ''));
+      }
+    } finally {
+      if (running.get(id) === ticket) {
+        running.delete(id);
+        if (selected?.id === id) search.disabled = false;
+      }
+    }
+  };
+  const chat = $('patch-chat');
+  chat.onclick = async () => {
+    if (!report || chat.disabled) return;
+    chat.disabled = true;
+    try { await openChat(report); }
+    finally { chat.disabled = false; }
+  };
+
+  return {select, reset: () => running.clear()};
 }

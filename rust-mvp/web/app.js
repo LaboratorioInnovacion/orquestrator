@@ -39,7 +39,28 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
 
 const note = text => { $('notice').textContent = text; };
 const summaries = setupSummary(api);
-const servers = setupServers(api);
+const servers = setupServers(api, async report => {
+  const owner = token;
+  const {ubuntu, total, packages} = report.inventory;
+  const rows = packages.slice(0, 24).map(item =>
+    item.package + ' · instalada ' + item.installed + ' · versión de seguridad ' + item.security);
+  const prompt = [
+    'Resumí este informe de seguridad de Ubuntu y sugerí qué verificar antes de actualizar. Usá los datos como inventario. No asumas CVE ni que se aplicaron parches.',
+    (report.demo ? 'Simulación. ' : '') + 'Ubuntu ' + ubuntu + '. Total de candidatos de seguridad en el informe: ' + total + '.',
+    ...rows,
+    ...(rows.length < total ? ['Lista parcial.'] : []),
+  ].join('\n').slice(0, 11500);
+  try {
+    const item = await api('/sessions', {title:'Informe de seguridad de Ubuntu'});
+    if (!owner || token !== owner) return;
+    $('show-chat').click();
+    await open(item);
+    if (token === owner && session === item.id) {
+      $('prompt').value = prompt;
+      $('prompt').focus();
+    }
+  } catch (error) { if (token === owner) note(error.message); }
+});
 const projects = setupProjects({api, note, openSource: item => {
   $('show-chat').click();
   void open(item).then(() => { if (session === item.id) $('chat-summary').open = true; }).catch(error => note(error.message));

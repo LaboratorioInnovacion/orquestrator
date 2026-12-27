@@ -1,5 +1,5 @@
 use super::{Db, Result};
-use crate::servers::{Server, ServerInput};
+use crate::servers::{PatchInventory, PatchReport, Server, ServerInput};
 use rusqlite::{OptionalExtension, Row, params};
 
 const FIELDS: &str = "id,name,host,port,username,host_key,jump,last_test,tested_at";
@@ -49,6 +49,10 @@ impl Db {
             .optional()?;
         if edit && saved.is_some() {
             tx.execute(
+                "DELETE FROM ssh_patch_reports WHERE server_id=?1 OR server_id IN (SELECT id FROM ssh_servers WHERE jump=?1)",
+                [id],
+            )?;
+            tx.execute(
                 "UPDATE ssh_servers SET last_test=NULL,tested_at=NULL WHERE jump=?1",
                 [id],
             )?;
@@ -84,6 +88,34 @@ impl Db {
             row,
         )
     }
+    pub fn patch_report(&self, id: &str) -> Result<Option<PatchReport>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT checked_at,demo,inventory FROM ssh_patch_reports WHERE server_id=?1",
+                [id],
+                patch_report_row,
+            )
+            .optional()
+    }
+
+    pub fn save_patch_report(
+        &self,
+        id: &str,
+        inventory: PatchInventory,
+        demo: bool,
+    ) -> Result<PatchReport> {
+        let data = serde_json::to_string(&inventory)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        self.0.lock().unwrap().query_row(
+            "INSERT INTO ssh_patch_reports(server_id,checked_at,demo,inventory)
+             VALUES(?1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?2,?3)
+             ON CONFLICT(server_id) DO UPDATE SET checked_at=excluded.checked_at,demo=excluded.demo,inventory=excluded.inventory
+             RETURNING checked_at,demo,inventory",
+            params![id,demo,data], patch_report_row,
+        )
+    }
 }
 
 fn row(row: &Row<'_>) -> Result<Server> {
@@ -99,5 +131,20 @@ fn row(row: &Row<'_>) -> Result<Server> {
         },
         last_test: row.get(7)?,
         tested_at: row.get(8)?,
+    })
+}
+
+fn patch_report_row(row: &Row<'_>) -> Result<PatchReport> {
+    let inventory: String = row.get(2)?;
+    Ok(PatchReport {
+        checked_at: row.get(0)?,
+        demo: row.get(1)?,
+        inventory: serde_json::from_str(&inventory).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
     })
 }

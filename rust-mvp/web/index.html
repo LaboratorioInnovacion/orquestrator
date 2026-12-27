@@ -30,6 +30,37 @@
       </aside>
       <section class="chat">
         <p id="server-notice" role="status"></p>
+        <section id="patch-panel" class="patch-panel" aria-labelledby="patch-title" hidden>
+          <div class="patch-header">
+            <div><h1 id="patch-title">Parches de seguridad</h1><p id="patch-server"></p></div>
+            <button id="patch-search" type="button">Buscar parches</button>
+          </div>
+          <p id="patch-status" role="status" aria-live="polite"></p>
+          <div id="patch-report" hidden>
+            <p id="patch-count"></p>
+            <p id="patch-dates" class="patch-meta"></p>
+            <p id="patch-freshness" class="patch-meta"></p>
+            <ul id="patch-packages" aria-label="Paquetes con actualización de seguridad"></ul>
+            <div class="actions">
+              <button id="patch-chat" type="button" class="secondary">Abrir informe en el chat</button>
+            </div>
+          </div>
+        </section>
+        <dialog id="patch-dialog" class="patch-dialog" aria-labelledby="patch-dialog-title">
+          <form id="patch-form">
+            <h2 id="patch-dialog-title">Buscar parches</h2>
+            <p id="patch-dialog-target"></p>
+            <p>Consulta de solo lectura con los índices APT del VPS.</p>
+            <label id="patch-password-label">Contraseña SSH opcional
+              <input id="patch-password" type="password" maxlength="1022" autocomplete="off">
+              <small>Dejala vacía para usar tu clave SSH.</small>
+            </label>
+            <div class="actions">
+              <button type="submit">Consultar Ubuntu</button>
+              <button id="patch-cancel" type="button" class="secondary">Cancelar</button>
+            </div>
+          </form>
+        </dialog>
         <form id="server-form" hidden>
           <h1 id="server-heading">Añadir servidor</h1>
           <label for="server-name">Nombre opcional</label><input id="server-name" maxlength="100" placeholder="Se usa la dirección si queda vacío">

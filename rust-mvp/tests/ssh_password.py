@@ -17,6 +17,7 @@ class PasswordServer(paramiko.ServerInterface):
     def __init__(self, server):
         self.server = server
         self.executed = threading.Event()
+        self.command = None
 
     def get_allowed_auths(self, username):
         return "password"
@@ -33,7 +34,8 @@ class PasswordServer(paramiko.ServerInterface):
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        if command == b"true":
+        if command in (b"true", b"/usr/bin/python3 -I -"):
+            self.command = command
             self.executed.set()
             return True
         return False
@@ -48,6 +50,15 @@ class SshHandler(socketserver.BaseRequestHandler):
                 transport.start_server(server=session)
                 channel = transport.accept(5)
                 if channel and session.executed.wait(5):
+                    if session.command == b"/usr/bin/python3 -I -":
+                        channel.settimeout(5)
+                        received = channel.makefile("rb").read(16384)
+                        if b"import apt_pkg" not in received:
+                            channel.send_exit_status(1)
+                            return
+                        report = {"ubuntu": "noble", "oldest_index": 1735689600,
+                                  "total": 0, "packages": []}
+                        channel.sendall(("ORQ_PATCHES_V1 " + json.dumps(report) + "\n").encode())
                     channel.send_exit_status(0)
                     channel.shutdown_write()
                     channel.close()
@@ -103,6 +114,10 @@ def check(executable):
                     assert result["last_test"] == "ok", result["last_test"]
                     assert ssh.auth_attempts == [("tester", ssh.password)], "credential delivery"
                     assert "password" not in result
+                    patches = post("/" + server["id"] + "/patches", {"password": ssh.password})
+                    assert patches["inventory"]["ubuntu"] == "noble", "SSH script result"
+                    assert patches["inventory"]["total"] == 0
+                    assert "password" not in patches
                     result = post(path, {"password": "incorrecta"})
                     assert result["last_test"] == "authentication", result["last_test"]
                     attempts = len(ssh.auth_attempts)

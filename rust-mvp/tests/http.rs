@@ -494,13 +494,36 @@ async fn server_inventory_persists_and_restricts_bastions_to_a_single_hop() {
     let probe = daemon.post(&format!("{second_path}/test"), json!({})).await;
     assert_eq!(probe["last_test"], "demo");
     assert!(probe["tested_at"].is_string());
+    let patches = format!("{second_path}/patches");
+    assert_eq!(
+        daemon.get(&patches).await.json::<Value>().await.unwrap(),
+        Value::Null
+    );
+    let report = daemon.post(&patches, json!({})).await;
+    assert_eq!(report["demo"], true);
+    assert_eq!(report["inventory"]["packages"][0]["package"], "openssl");
+    assert_eq!(
+        daemon
+            .request(&patches, json!({"password":"invalid-with-jump"}))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
     drop(daemon);
 
     let reopened = Daemon::start(directory.path());
     let listed: Value = reopened.get("/api/servers").await.json().await.unwrap();
     assert_eq!(listed.as_array().unwrap().len(), 2);
     assert_eq!(listed[0], probe);
+    assert_eq!(
+        reopened.get(&patches).await.json::<Value>().await.unwrap(),
+        report
+    );
     reopened.post(&first_path, body).await;
+    assert_eq!(
+        reopened.get(&patches).await.json::<Value>().await.unwrap(),
+        Value::Null
+    );
     let listed: Value = reopened.get("/api/servers").await.json().await.unwrap();
     assert!(listed[0]["last_test"].is_null());
     assert_eq!(listed[0]["jump"], first["id"]);

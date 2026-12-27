@@ -10,3 +10,9 @@ CREATE TABLE IF NOT EXISTS ssh_servers (
     tested_at TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS ssh_servers_by_jump ON ssh_servers(jump);
+CREATE TABLE IF NOT EXISTS ssh_patch_reports (
+    server_id TEXT PRIMARY KEY REFERENCES ssh_servers(id) ON DELETE CASCADE,
+    checked_at TEXT NOT NULL,
+    demo INTEGER NOT NULL CHECK(demo IN (0,1)),
+    inventory TEXT NOT NULL
+) STRICT;
