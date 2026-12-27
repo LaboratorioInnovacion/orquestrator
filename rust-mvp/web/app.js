@@ -3,6 +3,7 @@ import { setupSummary } from './summary.js';
 import { setupServers } from './servers.js';
 import { setupImages } from './chat-images.js';
 import { drawChatPatches, setupChatServer } from './chat-server.js';
+import { setupWorkbench } from './workbench.js';
 
 const $ = id => document.getElementById(id);
 const desktop = document.body.classList.contains('desktop');
@@ -30,9 +31,9 @@ function savedSession(id) {
   } catch { return null; }
 }
 
-export async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
+export async function api(path, body, method = body === undefined ? 'GET' : 'POST', signal) {
   const response = await fetch('/api' + path, {
-    method,
+    method, signal,
     headers: {Authorization: 'Bearer ' + token, ...(body === undefined ? {} : {'Content-Type':'application/json'})},
     body: body === undefined ? undefined : JSON.stringify(body)
   });
@@ -41,6 +42,7 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
   return data;
 }
 
+const workbench = setupWorkbench(api);
 const note = text => { $('notice').textContent = text; };
 const summaries = setupSummary(api);
 const chatServer = setupChatServer(api, async (id, prompt) => {
@@ -76,6 +78,8 @@ const projects = setupProjects({api, note, openSource: item => {
   void open(item).then(() => { if (session === item.id) $('chat-summary').open = true; }).catch(error => note(error.message));
 }});
 $('show-chat').onclick = () => {
+  workbench.hide();
+  $('show-workbench').setAttribute('aria-pressed','false');
   projects.hide();
   servers.hide();
   $('workspace').hidden = false;
@@ -84,6 +88,8 @@ $('show-chat').onclick = () => {
   $('show-servers').setAttribute('aria-pressed','false');
 };
 $('show-projects').onclick = () => {
+  workbench.hide();
+  $('show-workbench').setAttribute('aria-pressed','false');
   servers.hide();
   $('workspace').hidden = true;
   $('show-chat').setAttribute('aria-pressed','false');
@@ -92,12 +98,31 @@ $('show-projects').onclick = () => {
   void projects.show().catch(error => note(error.message));
 };
 $('show-servers').onclick = () => {
+  workbench.hide();
+  $('show-workbench').setAttribute('aria-pressed','false');
   projects.hide();
   $('workspace').hidden = true;
   $('show-chat').setAttribute('aria-pressed','false');
   $('show-projects').setAttribute('aria-pressed','false');
   $('show-servers').setAttribute('aria-pressed','true');
   void servers.show();
+};
+function showWorkbench() {
+  projects.hide();
+  servers.hide();
+  $('workspace').hidden = true;
+  for (const name of ['chat','projects','servers','workbench']) {
+    $('show-' + name).setAttribute('aria-pressed', String(name === 'workbench'));
+  }
+  workbench.show();
+}
+$('show-workbench').onclick = showWorkbench;
+$('chat-terminal-open').onclick = () => {
+  const selected = session;
+  const view = generation;
+  if (selected && sessionServer) {
+    void workbench.ssh(selected, showWorkbench, () => view === generation).catch(error => note(error.message));
+  }
 };
 function syncButtons() {
   const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
@@ -428,6 +453,7 @@ $('logout').onclick = () => {
   session = '';
   sessionServer = undefined;
   chatServer.reset();
+  workbench.reset();
   summaries.attach('');
   generation++;
   settingsVersion++;

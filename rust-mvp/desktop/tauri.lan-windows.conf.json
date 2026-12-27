@@ -7,7 +7,9 @@
       "package-sidecars/orquestrator-rust.exe": "orquestrator-rust.exe",
       "package-sidecars/orquestrator-tui.exe": "orquestrator-tui.exe",
       "package-sidecars/opencode.exe": "opencode.exe",
-      "package-sidecars/OPENCODE-LICENSE.txt": "OPENCODE-LICENSE.txt"
+      "package-sidecars/OPENCODE-LICENSE.txt": "OPENCODE-LICENSE.txt",
+      "../web/vendor/xterm/LICENSE": "XTERM-LICENSE.txt",
+      "../web/vendor/xterm/LICENSE.addon-fit": "XTERM-ADDON-FIT-LICENSE.txt"
     }
   }
 }

@@ -459,8 +459,8 @@ impl PasswordPrompt {
         })
     }
 
-    fn configure(&self, ssh: &mut Command) -> io::Result<()> {
-        ssh.args([
+    fn args() -> [&'static str; 10] {
+        [
             "-o",
             "BatchMode=no",
             "-o",
@@ -471,14 +471,23 @@ impl PasswordPrompt {
             "PubkeyAuthentication=no",
             "-o",
             "NumberOfPasswordPrompts=1",
+        ]
+    }
+
+    fn env(&self) -> io::Result<[(&'static str, std::ffi::OsString); 4]> {
+        Ok([
+            ("SSH_ASKPASS", std::env::current_exe()?.into_os_string()),
+            ("SSH_ASKPASS_REQUIRE", "force".into()),
+            (
+                ASKPASS_CHANNEL,
+                self.listener.local_addr()?.port().to_string().into(),
+            ),
+            (ASKPASS_TOKEN, self.token.clone().into()),
         ])
-        .env("SSH_ASKPASS", std::env::current_exe()?)
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .env(
-            ASKPASS_CHANNEL,
-            self.listener.local_addr()?.port().to_string(),
-        )
-        .env(ASKPASS_TOKEN, &self.token);
+    }
+
+    fn configure(&self, ssh: &mut Command) -> io::Result<()> {
+        ssh.args(Self::args()).envs(self.env()?);
         Ok(())
     }
 
@@ -716,3 +725,53 @@ async fn read_host_key(target: &ServerInput, relay: Option<&ServerInput>) -> Api
 const DEMO_PUBLIC_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID2HjhQK/gh3PJMEZ90y79n6zaLPsoqF3ftPYMwlr4mh";
 const DEMO_FINGERPRINT: &str = "SHA256:c715UMfplO+sNyPF2I/suG1wAiYfCf3UvU7hnN0QpSQ";
+
+pub async fn terminal_command(
+    app: &App,
+    session: &str,
+    revision: &str,
+    password: Option<String>,
+) -> Api<(portable_pty::CommandBuilder, tempfile::TempDir, String)> {
+    let password = test_password(Some(Json(TestInput { password })))?;
+    let id = app
+        .db
+        .chat_server_id(session)?
+        .ok_or_else(|| bad("Seleccioná un chat vinculado a un VPS."))?;
+    let (target, relay, _operation) = start_operation(app, &id, password.is_some())?;
+    let reviewed = patches::ChatPatchTarget::new(&target, relay.as_ref());
+    if reviewed.revision != revision {
+        return Err(conflict(
+            "La conexión SSH cambió. Revisá y confirmá el destino.",
+        ));
+    }
+    let config = ssh_config(&target, relay.as_ref(), false)
+        .map_err(|_| unavailable("No se pudo preparar la configuración SSH local."))?;
+    let mut command = portable_pty::CommandBuilder::new(ssh_program("ssh"));
+    command.cwd(config.path());
+    command.args(["-F", "ssh_config", "-tt", "-e", "none"]);
+    if let Some(secret) = password {
+        let askpass = PasswordPrompt::new()
+            .await
+            .map_err(|_| unavailable("No se pudo preparar la autenticación SSH."))?;
+        command.args(PasswordPrompt::args());
+        for (name, value) in askpass
+            .env()
+            .map_err(|_| unavailable("No se pudo preparar la autenticación SSH."))?
+        {
+            command.env(name, value);
+        }
+        let shutdown = app.shutdown.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = shutdown.cancelled() => {}
+                _ = time::timeout(Duration::from_secs(25), askpass.reply(&secret)) => {}
+            }
+        });
+    }
+    command.arg("orq-target");
+    let label = format!(
+        "{} · {}@{}:{}",
+        target.name, target.username, target.host, target.port
+    );
+    Ok((command, config, label))
+}

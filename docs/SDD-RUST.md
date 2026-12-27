@@ -55,6 +55,12 @@ Durante el alta, OpenSSH obtiene la clave candidata del destino en un archivo te
 
 El panel admite alta, edición, eliminación y prueba explícita de conexiones, con estado individual por VPS, cuatro pruebas simultáneas y una activa por destino. La consulta manual de parches de Ubuntu lee la caché de APT por SSH y guarda el último informe por servidor. El panel lo puede preparar como borrador en el chat. Quedan pendientes la ejecución periódica y las acciones de mantenimiento. La instalación de parches requerirá una aprobación que identifique el servidor y los paquetes propuestos. El daemon ejecutará operaciones predeterminadas de mantenimiento y registrará el resultado por servidor. Los comandos remotos y los permisos quedan definidos en el daemon, fuera del texto que genera el modelo.
 
+## Entorno de desarrollo
+
+La primera entrega integra una terminal humana local con directorio seleccionable, una terminal SSH en conversaciones vinculadas a un VPS y un panel local de estado y diffs de Git. El daemon conserva las PTY mientras están abiertas y las interfaces pueden volver a acoplarse por cursor. El motor usa un búfer en memoria de tamaño limitado. Las verificaciones de identidad SSH se comparten con el inventario y el clonado. El contexto del modelo y el terminal humano están separados.
+
+Los siguientes incrementos son el árbol de archivos y el editor, la revisión estructurada de cambios Git locales y remotos, y herramientas para que el agente inspeccione y proponga cambios en un proyecto delimitado. Las sesiones del proveedor, los perfiles de agente y el traslado del ejecutor a un VPS se validan por separado. La [comparación entre Herdr y OpenCode](INVESTIGACION-HERDR-OPENCODE.md) documenta las referencias consultadas para estas decisiones.
+
 ## Próximas entregas
 
 La conexión SSH por contraseña y la consulta manual de parches forman la primera entrega de mantenimiento. El siguiente paso es validar la consulta con VPS reales de los usuarios e incorporar avisos programados por texto y voz. La aplicación supervisada llegará después. La [secuencia por etapas](REFERENCIAS-ORQUESTACION.md#orden-de-entrega-y-criterio-de-prueba) registra los criterios de cada entrega. La CLI de operación y los canales externos podrán ampliar la cobertura del contrato compartido.

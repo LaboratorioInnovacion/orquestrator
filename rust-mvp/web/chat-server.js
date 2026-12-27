@@ -62,6 +62,7 @@ export function setupChatServer(api, onComplete) {
     $('chat-server-name').textContent = target?.name ?? 'Servidor SSH';
     $('chat-server-address').textContent = target ? address(target) : '';
     search.disabled = clone.disabled = !target || running.has(selected);
+    $('chat-terminal-open').disabled = !target;
   }
 
   async function select(id, serverId) {

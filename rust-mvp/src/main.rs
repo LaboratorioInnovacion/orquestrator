@@ -6,6 +6,7 @@ mod planning;
 mod profile;
 mod projects;
 mod servers;
+mod workbench;
 
 use axum::{
     Json, Router,
@@ -100,6 +101,7 @@ struct App {
     update_dir: PathBuf,
     control: Mutex<Control>,
     server_tests: servers::ServerTests,
+    terminals: workbench::Terminals,
     shutdown: CancellationToken,
 }
 
@@ -601,6 +603,7 @@ fn router(app: Arc<App>) -> Router {
         .merge(planning::routes())
         .merge(memory::routes())
         .merge(servers::routes())
+        .merge(workbench::routes())
         .route("/interface", get(interface))
         .route(
             "/desktop/update-config",
@@ -637,6 +640,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/desktop", get(|| async {
             Html(include_str!("../web/index.html").replace("<body>", r#"<body class="desktop">"#))
         }))
+        .route("/workbench.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench.js")) }))
+        .route("/vendor/xterm/xterm.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/vendor/xterm/xterm.js")) }))
+        .route("/vendor/xterm/addon-fit.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/vendor/xterm/addon-fit.js")) }))
+        .route("/vendor/xterm/xterm.css", get(|| async { ([(header::CONTENT_TYPE,"text/css; charset=utf-8")], include_str!("../web/vendor/xterm/xterm.css")) }))
         .route("/desktop.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/desktop.js")) }))
         .route("/chat-images.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/chat-images.js")) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
@@ -651,7 +658,7 @@ fn router(app: Arc<App>) -> Router {
         .layer(middleware::from_fn(async |req: Request, next: Next| {
             let mut response = next.run(req).await;
             response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
+                "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
             ));
             response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
             response
@@ -796,6 +803,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             link: Link::Idle,
         }),
         server_tests: servers::ServerTests::default(),
+        terminals: workbench::Terminals::default(),
         shutdown: CancellationToken::new(),
     });
     tokio::spawn(projects::schedule(app.clone()));
@@ -816,6 +824,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             stop.cancel();
         })
         .await?;
+    app.terminals.close_all();
     let _ = time::timeout(Duration::from_secs(24), async {
         while !app.control.lock().unwrap().active.is_empty() {
             time::sleep(Duration::from_millis(100)).await;

@@ -72,6 +72,8 @@ jobs:
           rm "bundle/$PACKAGE-1.19.6.tgz"
           cp README.md bundle/LEEME.md
           cp OPENCODE-LICENSE.txt bundle/
+          cp web/vendor/xterm/LICENSE bundle/XTERM-LICENSE.txt
+          cp web/vendor/xterm/LICENSE.addon-fit bundle/XTERM-ADDON-FIT-LICENSE.txt
           if [ -n "$SUFFIX" ]; then cp Probar-demo.cmd Probar-TUI.cmd Probar-Desktop.cmd bundle/; fi
       - uses: actions/upload-artifact@v4
         with:

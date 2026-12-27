@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Orquestrator</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/vendor/xterm/xterm.css">
+  <script src="/vendor/xterm/xterm.js" defer></script>
+  <script src="/vendor/xterm/addon-fit.js" defer></script>
   <script type="module" src="/app.js"></script>
   <script type="module" src="/desktop.js"></script>
 </head>
@@ -21,6 +24,7 @@
       <button id="show-chat" type="button" aria-pressed="true">Chat</button>
       <button id="show-projects" type="button" aria-pressed="false">Proyectos</button>
       <button id="show-servers" type="button" aria-pressed="false">Servidores</button>
+      <button id="show-workbench" type="button" aria-pressed="false">Desarrollo</button>
     </nav>
     <div id="server-workspace" class="workspace" hidden>
       <aside>
@@ -136,6 +140,7 @@
           <div><strong id="chat-server-name"></strong><small id="chat-server-address"></small></div>
           <div class="actions">
             <button id="chat-patch-search" type="button" class="secondary">Buscar parches</button>
+            <button id="chat-terminal-open" type="button" class="secondary">Abrir terminal SSH</button>
             <button id="chat-clone-open" type="button" class="secondary">Clonar repositorio</button>
           </div>
           <p id="chat-server-status" role="status"></p>
@@ -219,6 +224,45 @@
         </div>
       </section>
     </div>
+    <section id="workbench" aria-labelledby="workbench-heading" hidden>
+      <header class="workbench-heading">
+        <div><h1 id="workbench-heading">Desarrollo</h1><p>Abrí una terminal en este equipo o desde un chat vinculado a un VPS.</p></div>
+        <button id="terminal-local" type="button">Abrir terminal local</button>
+      </header>
+      <label for="workbench-directory">Carpeta local del proyecto</label>
+      <input id="workbench-directory" placeholder="Ruta absoluta · opcional para abrir la terminal" spellcheck="false" autocomplete="off">
+      <div id="terminal-tabs" class="actions" aria-label="Terminales abiertas"></div>
+      <div id="terminal-screen" aria-label="Pantalla de terminal"></div>
+      <div class="actions workbench-controls">
+        <button id="terminal-interrupt" type="button" class="secondary" disabled>Ctrl+C</button>
+        <button id="terminal-tab-key" type="button" class="secondary" disabled>Tab</button>
+        <button id="terminal-close" type="button" class="secondary" disabled>Cerrar terminal</button>
+      </div>
+      <p id="terminal-status" role="status"></p>
+      <section class="workbench-git" aria-labelledby="git-workbench-heading">
+        <h2 id="git-workbench-heading">Git local</h2>
+        <div class="actions">
+          <button type="button" class="secondary" data-workbench-git="status">Rama y estado</button>
+          <button type="button" class="secondary" data-workbench-git="diff">Cambios</button>
+          <button type="button" class="secondary" data-workbench-git="staged">Preparados</button>
+        </div>
+        <p id="workbench-git-status" role="status"></p>
+        <pre id="workbench-git-output" hidden></pre>
+      </section>
+      <dialog id="terminal-ssh-dialog" class="patch-dialog" aria-labelledby="terminal-ssh-title">
+        <form id="terminal-ssh-form">
+          <h2 id="terminal-ssh-title">Confirmar terminal SSH</h2>
+          <p id="terminal-ssh-name"></p>
+          <label id="terminal-ssh-password-label">Contraseña SSH opcional
+            <input id="terminal-ssh-password" type="password" maxlength="1022" autocomplete="off">
+          </label>
+          <div class="actions">
+            <button type="submit">Conectar</button>
+            <button id="terminal-ssh-cancel" class="secondary" type="button">Cancelar</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
     <div id="project-workspace" class="workspace" hidden>
       <aside>
         <h2>Proyectos</h2>

@@ -20,12 +20,21 @@ impl Daemon {
     }
 
     fn start_with_profile(data: &Path, profile: Option<&Path>) -> Self {
+        Self::start_mode(data, profile, true)
+    }
+
+    fn start_mode(data: &Path, profile: Option<&Path>, demo: bool) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"));
+        if demo {
+            command.arg("--demo");
+        } else {
+            command.args(["--opencode-url", "http://127.0.0.1:1"]);
+        }
         if let Some(profile) = profile {
             command.arg("--profile").arg(profile);
         }
         let mut child = command
-            .args(["--demo", "--no-browser", "--port", "0", "--data"])
+            .args(["--no-browser", "--port", "0", "--data"])
             .arg(data)
             .stdout(Stdio::piped())
             .spawn()
@@ -1134,4 +1143,112 @@ async fn clone_requires_a_linked_chat_and_an_approved_git_target() {
             .contains("~/orquestrator-repos/paratodo")
     );
     assert!(!history.to_string().contains("unused-demo-secret"));
+}
+
+#[tokio::test]
+async fn human_terminal_and_local_git_use_the_selected_directory() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let directory = tempfile::tempdir().unwrap();
+    let repo = directory.path().join("project with spaces");
+    std::fs::create_dir(&repo).unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet"])
+            .arg(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(repo.join("workbench.txt"), "fixture\n").unwrap();
+    let daemon = Daemon::start_mode(&directory.path().join("daemon"), None, false);
+    let find = daemon
+        .post(
+            "/api/workbench/git",
+            json!({"directory":repo,"view":"status"}),
+        )
+        .await;
+    assert!(find["text"].as_str().unwrap().contains("?? workbench.txt"));
+    let start = daemon
+        .post(
+            "/api/terminals",
+            json!({
+                "target":{"kind":"local","directory":repo}, "size":{"rows":24,"cols":90}
+            }),
+        )
+        .await;
+    let path = format!("/api/terminals/{}", start["id"].as_str().unwrap());
+    assert_eq!(
+        daemon
+            .client
+            .get(format!("{}{path}", daemon.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    daemon
+        .post(&format!("{path}/resize"), json!({"rows":29,"cols":93}))
+        .await;
+    let command = if cfg!(windows) {
+        "if (Test-Path ./workbench.txt) { Write-Output ('ORQ_' + 'PTY_OK') }\r"
+    } else {
+        "test -f ./workbench.txt && printf 'ORQ_%s\\n' PTY_OK\r"
+    };
+    daemon
+        .post(&format!("{path}/input"), json!({"data":command}))
+        .await;
+    let mut after = 0;
+    let mut output = Vec::new();
+    let timeout_client = Client::builder()
+        .timeout(Duration::from_secs(18))
+        .no_proxy()
+        .build()
+        .unwrap();
+    for _ in 0..8 {
+        let snapshot: Value = timeout_client
+            .get(format!("{}{path}?after={after}", daemon.base))
+            .bearer_auth(&daemon.token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        after = snapshot["cursor"].as_u64().unwrap();
+        output.extend(STANDARD.decode(snapshot["data"].as_str().unwrap()).unwrap());
+        if output
+            .windows(b"ORQ_PTY_OK".len())
+            .any(|part| part == b"ORQ_PTY_OK")
+        {
+            break;
+        }
+    }
+    assert!(String::from_utf8_lossy(&output).contains("ORQ_PTY_OK"));
+    let replay: Value = daemon.get(&path).await.json().await.unwrap();
+    assert!(
+        STANDARD
+            .decode(replay["data"].as_str().unwrap())
+            .unwrap()
+            .windows(b"ORQ_PTY_OK".len())
+            .any(|part| part == b"ORQ_PTY_OK")
+    );
+    let closed = daemon
+        .client
+        .delete(format!("{}{path}", daemon.base))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(closed.status(), StatusCode::OK);
+    let gone = daemon
+        .client
+        .get(format!("{}{path}", daemon.base))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
 }

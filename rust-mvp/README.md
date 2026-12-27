@@ -8,6 +8,16 @@ Con el daemon en ejecución, abrí su panel en Chrome o Edge y elegí **Instalar
 
 La instalación requiere un contexto seguro, como `http://127.0.0.1:3300` para la ejecución local o HTTPS para un servidor remoto. Esta entrega puede probarse en local. El daemon escucha solo en loopback y el acceso remoto desde el celular queda pendiente.
 
+## Desarrollo local y por SSH
+
+En modo normal, abrí **Desarrollo** y elegí **Abrir terminal local**. Si indicás una ruta absoluta antes de abrirla, la terminal empieza en esa carpeta del equipo donde corre el daemon. **Git local** muestra rama, estado, cambios sin preparar y cambios preparados. Para otros comandos de Git podés usar la misma terminal.
+
+En un chat vinculado a un VPS, pulsá **Abrir terminal SSH** y confirmá la dirección. Se usan OpenSSH y la clave de host guardada. Podés usar una contraseña puntual en conexiones directas y una clave SSH para conexiones directas o por bastión. La terminal permite usar Git y el editor que tengas instalado en el VPS. Tus pulsaciones y su salida quedan en el panel de terminal. El modelo no recibe la transcripción ni el control de ese panel. **Clonar repositorio** y **Buscar parches** siguen disponibles como acciones separadas del chat.
+
+Las pestañas se mantienen mientras el motor y el proceso sigan abiertos. El búfer de salida es limitado y se conserva en memoria. Cerrá cada terminal cuando termines. Un reinicio del motor o una caída de la conexión SSH puede terminar sus procesos de terminal.
+
+El terminal gráfico usa xterm.js 6.0.0 y su complemento de ajuste de tamaño 0.11.0. Sus licencias MIT se incluyen en el paquete.
+
 ## Panel de Codex e imágenes
 
 En **Chat**, el panel lateral reúne la conexión de Codex, la selección de modelos, la búsqueda de conversaciones y el botón para iniciar una nueva. Junto al compositor podés abrir el selector del modelo activo. Los modelos marcados **Imágenes** declaran compatibilidad con entrada visual en OpenCode.

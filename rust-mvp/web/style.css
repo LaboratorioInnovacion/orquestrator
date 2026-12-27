@@ -196,3 +196,18 @@ summary { cursor:pointer; }
 .desktop .chat-server, .desktop .chat-patch-report { background:#151e1d; border-color:#364b46; }
 .chat-clone-form label { margin:12px 0 0; }
 .chat-clone-form label input { margin-top:4px; }
+
+#workbench { max-width:1120px; margin:0 auto; padding:20px; }
+.workbench-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin:0 0 14px; }
+.workbench-heading h1 { margin:0; }
+.workbench-heading p { margin:5px 0 0; }
+#workbench-directory { width:min(100%, 680px); }
+#terminal-tabs { margin:14px 0 6px; }
+#terminal-tabs button { max-width:100%; overflow-wrap:anywhere; text-align:left; }
+#terminal-tabs button[aria-pressed=true] { border-color:#80bbac; }
+#terminal-screen { height:clamp(220px,48vh,550px); min-width:0; padding:8px; background:#101817; border:1px solid #364b46; border-radius:8px; overflow:hidden; }
+#terminal-screen .xterm { height:100%; }
+.workbench-controls { margin-top:8px; }
+.workbench-git { margin-top:16px; padding:14px; border:1px solid #364b46; border-radius:8px; }
+#workbench-git-output { max-height:320px; overflow:auto; padding:10px; background:#101817; border-radius:4px; }
+#terminal-status, #workbench-git-status { overflow-wrap:anywhere; }
