@@ -132,13 +132,15 @@ En Linux instalá WebKitGTK 4.1 para ejecutar el escritorio. Para compilarlo nec
 
 En Windows x64, instalá una vez el instalador oficial desde **Releases** del repositorio. Las compilaciones oficiales incorporan la clave pública de firma y consultan el manifiesto de GitHub Releases. Abrí **Buscar actualización** y pulsá **Instalar** si hay una versión nueva. La app comprueba la firma y la versión del instalador antes de ejecutarlo. Los chats y la vinculación de Codex se conservan en la carpeta de datos del usuario.
 
+En Linux x64, descargá la **AppImage** oficial de **Releases** cuando figure entre los archivos de la versión. Dale permiso de ejecución con `chmod +x orquestrator-linux-x64.AppImage` y abrila desde una carpeta donde tu usuario pueda escribir. A partir de esa instalación, **Buscar actualización → Instalar** usa el manifiesto de Linux y reemplaza la AppImage después de verificar su firma. El ZIP portátil se actualiza descargando el paquete nuevo.
+
 Si configuraste un servidor de tu red local, se mantiene como canal preferido. Para quitarlo, abrí **Configurar servidor → Restaurar canal predeterminado**. Las compilaciones de prueba del ZIP de CI ofrecen la opción LAN.
 
 #### Publicar instaladores oficiales
 
 Un administrador del repositorio configura la variable de Actions `ORQUESTRATOR_UPDATE_PUBLIC_KEY` con la clave pública de Tauri y el secreto `TAURI_SIGNING_PRIVATE_KEY` con la clave privada. Si la clave tiene contraseña, configura también `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` como secreto. Conservá la misma clave de firma entre versiones y guardá una copia segura de la clave privada.
 
-En cada lanzamiento, actualizá la versión en `desktop/tauri.conf.json`, `desktop/Cargo.toml` y `desktop/Cargo.lock`. Publicá una etiqueta `desktop-v<versión>` sobre un commit de `rust-prototype`. El workflow **Instalador Windows de Orquestrator** genera el instalador NSIS firmado y publica el instalador y su manifiesto en GitHub Releases. Al verificar cambios del flujo en la rama, el workflow usa una clave temporal de prueba.
+En cada lanzamiento, actualizá la versión en `desktop/tauri.conf.json`, `desktop/Cargo.toml` y `desktop/Cargo.lock`. Publicá una etiqueta `desktop-v<versión>` sobre un commit de `rust-prototype`. El workflow **Instaladores de Orquestrator** genera el instalador NSIS y la AppImage x64 firmados, prueba que la AppImage arranca y publica ambos paquetes con sus manifiestos en GitHub Releases. Al verificar cambios del flujo en la rama, el workflow usa una clave temporal de prueba.
 
 #### Actualización del escritorio por LAN
 
@@ -159,4 +161,4 @@ Para publicar una actualización para Windows, prepará `desktop/package-sidecar
 cargo tauri build --config tauri.lan-windows.conf.json
 ```
 
-Serví en la LAN el instalador NSIS firmado y el manifiesto estático de Tauri con la versión y la firma del archivo. Para Linux, el formato de actualización es AppImage. El ZIP portátil de CI incluye el cliente; el feed y la clave pública se configuran en tu red. [Formato, firma y publicación de actualizaciones en Tauri](https://v2.tauri.app/plugin/updater/)
+Serví en la LAN el instalador NSIS firmado y el manifiesto estático de Tauri con la versión y la firma del archivo. Para Linux, iniciá desde una AppImage y serví el paquete firmado con su manifiesto y la clave pública configurada para tu red. [Formato, firma y publicación de actualizaciones en Tauri](https://v2.tauri.app/plugin/updater/)

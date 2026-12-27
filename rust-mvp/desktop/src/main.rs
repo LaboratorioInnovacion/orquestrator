@@ -39,7 +39,17 @@ fn main() -> tauri::Result<()> {
         .setup(move |app| {
             let handle = app.handle().clone();
             let data = data_path(false)?;
-            let daemon = tauri::async_runtime::block_on(DaemonSession::open(demo,if demo{3301}else{3300},None));
+            let binary = if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some() {
+                Some(app.path().resource_dir()?.join("orquestrator-rust"))
+            } else {
+                None
+            };
+            let daemon = tauri::async_runtime::block_on(DaemonSession::open_with_binary(
+                demo,
+                if demo { 3301 } else { 3300 },
+                None,
+                binary,
+            ));
             return match daemon {
                 Ok(daemon) => {
                     let origin = Url::parse(&daemon.client.address)?;

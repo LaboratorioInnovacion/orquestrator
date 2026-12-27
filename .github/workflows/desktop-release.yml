@@ -1,4 +1,4 @@
-name: Instalador Windows de Orquestrator
+name: Instaladores de Orquestrator
 on:
   push:
     branches: [rust-prototype]
@@ -8,6 +8,7 @@ on:
       - 'rust-mvp/desktop/**'
       - 'rust-mvp/src/update_config.rs'
       - 'rust-mvp/desktop-release.ps1'
+      - 'rust-mvp/desktop-release-linux.sh'
 
 permissions:
   contents: read
@@ -68,9 +69,69 @@ jobs:
           path: rust-mvp/desktop-release/
           if-no-files-found: error
 
+  linux-appimage:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust-mvp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validar el origen de la publicación
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/rust-prototype
+      - name: Instalar dependencias de escritorio y AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libfuse2 xvfb xauth
+      - name: Preparar ejecutables auxiliares
+        run: |
+          cargo build --locked --release --bin orquestrator-rust --bin orquestrator-tui
+          mkdir -p desktop/package-sidecars
+          cp target/release/orquestrator-rust target/release/orquestrator-tui OPENCODE-LICENSE.txt desktop/package-sidecars/
+          npm pack opencode-linux-x64-baseline@1.19.6
+          tar -xzf opencode-linux-x64-baseline-1.19.6.tgz package/bin/opencode
+          install -m 755 package/bin/opencode desktop/package-sidecars/opencode
+          npm install --prefix "$RUNNER_TEMP/tauri-cli" --no-audit --no-fund --no-save --ignore-scripts @tauri-apps/cli@2.13.1
+      - name: Compilar AppImage con firma de prueba
+        if: github.ref_type != 'tag'
+        run: bash desktop-release-linux.sh --test-signing
+      - name: Compilar AppImage con firma oficial
+        if: github.ref_type == 'tag'
+        env:
+          ORQUESTRATOR_UPDATE_PUBLIC_KEY: ${{ vars.ORQUESTRATOR_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash desktop-release-linux.sh
+      - name: Probar inicio de la AppImage
+        timeout-minutes: 3
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          timeout 100s xvfb-run -a desktop-release-linux/orquestrator-linux-x64.AppImage > "$RUNNER_TEMP/orq-appimage.log" 2>&1 &
+          launcher=$!
+          trap 'kill "$launcher" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if curl --silent --fail http://127.0.0.1:3300/health | grep -q '"status":"alive"'; then
+              exit 0
+            fi
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/orq-appimage.log"
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: desktop-linux-firmado
+          path: rust-mvp/desktop-release-linux/
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
-    needs: installer
+    needs: [installer, linux-appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,7 +140,11 @@ jobs:
         with:
           name: desktop-windows-firmado
           path: desktop-release
-      - name: Publicar instalador y manifiesto juntos
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux-firmado
+          path: desktop-release
+      - name: Publicar instaladores y manifiestos juntos
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

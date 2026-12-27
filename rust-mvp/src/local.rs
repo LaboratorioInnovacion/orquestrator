@@ -137,6 +137,15 @@ pub struct DaemonSession {
 
 impl DaemonSession {
     pub async fn open(demo: bool, port: u16, path: Option<PathBuf>) -> io::Result<Self> {
+        Self::open_with_binary(demo, port, path, None).await
+    }
+
+    pub async fn open_with_binary(
+        demo: bool,
+        port: u16,
+        path: Option<PathBuf>,
+        binary: Option<PathBuf>,
+    ) -> io::Result<Self> {
         if port == 0 {
             return Err(io::Error::other(
                 "Elegí un puerto fijo para conectar las interfaces.",
@@ -160,7 +169,10 @@ impl DaemonSession {
         } else {
             "orquestrator-rust"
         };
-        let binary = std::env::current_exe()?.with_file_name(name);
+        let binary = match binary {
+            Some(binary) => binary,
+            None => std::env::current_exe()?.with_file_name(name),
+        };
         let nonce = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let mut command = Command::new(binary);
         command

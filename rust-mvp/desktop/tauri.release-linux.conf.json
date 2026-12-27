@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": [
+      "appimage"
+    ],
+    "createUpdaterArtifacts": true,
+    "resources": {
+      "package-sidecars/orquestrator-rust": "orquestrator-rust",
+      "package-sidecars/orquestrator-tui": "orquestrator-tui",
+      "package-sidecars/opencode": "opencode",
+      "package-sidecars/OPENCODE-LICENSE.txt": "OPENCODE-LICENSE.txt",
+      "../web/vendor/xterm/LICENSE": "XTERM-LICENSE.txt",
+      "../web/vendor/xterm/LICENSE.addon-fit": "XTERM-ADDON-FIT-LICENSE.txt"
+    }
+  }
+}
