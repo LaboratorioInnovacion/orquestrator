@@ -83,6 +83,23 @@ struct Worktree {
     branch: String,
 }
 
+fn worktree_directory(path: &Path) -> Api<std::path::PathBuf> {
+    let value = path.to_str().ok_or_else(|| bad("La ruta de las copias de trabajo no es UTF-8."))?;
+    #[cfg(windows)]
+    {
+        // Git for Windows needs a DOS or UNC path when it records worktree metadata.
+        if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+            return Ok(std::path::PathBuf::from(format!(r"\\{unc}")));
+        }
+        if let Some(dos) = value.strip_prefix(r"\\?\")
+            && dos.as_bytes().get(1..3) == Some(b":\\".as_slice())
+        {
+            return Ok(std::path::PathBuf::from(dos));
+        }
+    }
+    Ok(std::path::PathBuf::from(value))
+}
+
 async fn create_worktree(
     State(app): State<Arc<App>>,
     Json(input): Json<Repository>,
@@ -91,16 +108,17 @@ async fn create_worktree(
     let root = project(&input.directory).await?;
     let _guard = MUTATIONS.lock().await;
     checked_output(&root, &["rev-parse", "--verify", "HEAD"]).await?;
-    tokio::fs::create_dir_all(&app.project_worktrees)
+    let worktrees = worktree_directory(&app.project_worktrees)?;
+    tokio::fs::create_dir_all(&worktrees)
         .await
         .map_err(|_| unavailable("No se pudo crear el directorio de copias de trabajo."))?;
     let id = Uuid::new_v4().simple().to_string();
     let branch = format!("orq/mejora-{}", &id[..12]);
-    let path = app.project_worktrees.join(&id);
+    let path = worktrees.join(&id);
     let directory = path
         .to_str()
         .ok_or_else(|| bad("La ruta de las copias de trabajo no es UTF-8."))?;
-    let empty_hooks = tempfile::tempdir_in(&app.project_worktrees)
+    let empty_hooks = tempfile::tempdir_in(&worktrees)
         .map_err(|_| unavailable("No se pudo preparar la copia de trabajo."))?;
     let mut hooks_option = std::ffi::OsString::from("core.hooksPath=");
     hooks_option.push(empty_hooks.path());
@@ -108,6 +126,7 @@ async fn create_worktree(
     command
         .arg("-c")
         .arg(hooks_option)
+        .args(["-c", "core.longpaths=true"])
         .args(["worktree", "add", "-b", &branch, "--"])
         .arg(&path)
         .arg("HEAD");

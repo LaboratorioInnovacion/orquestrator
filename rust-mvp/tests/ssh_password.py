@@ -209,7 +209,10 @@ def check_local_improvement(call, provider, project):
     assert any(item["id"] == chat["id"] for item in call("/sessions"))
     assert call("/settings")["selected"] == "fixture"
 
-    copy = call("/workbench/git/worktree", {"directory": str(project)})
+    try:
+        copy = call("/workbench/git/worktree", {"directory": str(project)})
+    except HTTPError as error:
+        raise AssertionError(f"Worktree API: {error.read().decode()}") from error
     assert copy["branch"].startswith("orq/mejora-")
     sandbox = Path(copy["directory"]) / source.name
     assert sandbox.read_text(encoding="utf-8") == "versión confirmada"
