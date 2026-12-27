@@ -489,7 +489,7 @@ async fn git_output(process: Command) -> Api<(Vec<u8>, bool)> {
     run_git(process, "Git no pudo abrir ese repositorio local. Revisá la carpeta y sus permisos.").await
 }
 
-async fn run_git(mut process: Command, error_message: &str) -> Api<(Vec<u8>, bool)> {
+async fn run_git(mut process: Command, error_message: &'static str) -> Api<(Vec<u8>, bool)> {
     process
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
