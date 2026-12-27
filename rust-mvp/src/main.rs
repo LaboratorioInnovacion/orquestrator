@@ -576,7 +576,14 @@ fn router(app: Arc<App>) -> Router {
         .route("/runs/{id}/cancel", post(cancel))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     Router::new()
-        .route("/", get(|| async { Html(include_str!("../web/index.html")) }))
+        .route("/", get(|| async {
+            Html(include_str!("../web/index.html").replace("</head>", include_str!("../web/pwa-head.html")))
+        }))
+        .route("/manifest.webmanifest", get(|| async { ([(header::CONTENT_TYPE,"application/manifest+json")], include_str!("../web/manifest.webmanifest")) }))
+        .route("/icon-192.png", get(|| async { ([(header::CONTENT_TYPE,"image/png")], include_bytes!("../web/icon-192.png").as_slice()) }))
+        .route("/icon-512.png", get(|| async { ([(header::CONTENT_TYPE,"image/png")], include_bytes!("../web/icon-512.png").as_slice()) }))
+        .route("/pwa.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/pwa.js")) }))
+        .route("/service-worker.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8"),(header::CACHE_CONTROL,"no-cache")], include_str!("../web/service-worker.js")) }))
         .route("/desktop", get(|| async {
             Html(include_str!("../web/index.html").replace("<body>", r#"<body class="desktop">"#))
         }))

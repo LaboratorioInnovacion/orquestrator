@@ -2,6 +2,12 @@
 
 Este prototipo incluye un daemon local, un panel web incluido en el ejecutable y SQLite. El panel permite vincular Codex mediante OpenCode, elegir el modelo, crear conversaciones, recibir respuestas y cancelar ejecuciones. Una conexión interrumpida puede volver a pedir los eventos por cursor. SQLite recupera el historial y marca como interrumpidas las ejecuciones que estaban activas tras un cierre inesperado.
 
+## Instalar el panel web como aplicación
+
+Con el daemon en ejecución, abrí su panel en Chrome o Edge y elegí **Instalar Orquestrator** desde la barra de direcciones o el menú del navegador. El panel abre en su propia ventana y se conecta al mismo motor, historial y configuración de Codex del panel web. Si el motor está apagado, aparece una pantalla para reintentar.
+
+La instalación requiere un contexto seguro, como `http://127.0.0.1:3300` para la ejecución local o HTTPS para un servidor remoto. Esta entrega puede probarse en local. El daemon escucha solo en loopback y el acceso remoto desde el celular queda pendiente.
+
 ## Windows
 
 Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exitosa del workflow **MVP Rust** en la rama `rust-prototype`. Extraé el ZIP completo.
