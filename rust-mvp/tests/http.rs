@@ -1187,17 +1187,6 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    daemon
-        .post(&format!("{path}/resize"), json!({"rows":29,"cols":93}))
-        .await;
-    let command = if cfg!(windows) {
-        "if (Test-Path ./workbench.txt) { Write-Output ('ORQ_' + 'PTY_OK') }\r"
-    } else {
-        "test -f ./workbench.txt && printf 'ORQ_%s\\n' PTY_OK\r"
-    };
-    daemon
-        .post(&format!("{path}/input"), json!({"data":command}))
-        .await;
     let mut after = 0;
     let mut output = Vec::new();
     let timeout_client = Client::builder()
@@ -1205,28 +1194,78 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
         .no_proxy()
         .build()
         .unwrap();
-    for _ in 0..8 {
-        let snapshot: Value = timeout_client
-            .get(format!("{}{path}?after={after}", daemon.base))
-            .bearer_auth(&daemon.token)
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        after = snapshot["cursor"].as_u64().unwrap();
-        output.extend(STANDARD.decode(snapshot["data"].as_str().unwrap()).unwrap());
-        if output
-            .windows(b"ORQ_PTY_OK".len())
-            .any(|part| part == b"ORQ_PTY_OK")
-        {
-            break;
-        }
+    async fn read_until(
+        client: &Client,
+        daemon: &Daemon,
+        path: &str,
+        after: &mut u64,
+        output: &mut Vec<u8>,
+        expected: &[u8],
+    ) {
+        let result = tokio::time::timeout(Duration::from_secs(36), async {
+            loop {
+                let snapshot: Value = client
+                    .get(format!("{}{path}?after={after}", daemon.base))
+                    .bearer_auth(&daemon.token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                *after = snapshot["cursor"].as_u64().unwrap();
+                output.extend(STANDARD.decode(snapshot["data"].as_str().unwrap()).unwrap());
+                if output.windows(expected.len()).any(|part| part == expected) {
+                    break true;
+                }
+                if snapshot["closed"] == true {
+                    break false;
+                }
+            }
+        })
+        .await;
+        let captured = String::from_utf8_lossy(output);
+        assert!(
+            matches!(result, Ok(true)),
+            "No se recibió {:?} en la terminal. Salida: {:?}",
+            String::from_utf8_lossy(expected),
+            &captured.chars().take(1600).collect::<String>()
+        );
     }
-    assert!(String::from_utf8_lossy(&output).contains("ORQ_PTY_OK"));
+    if cfg!(windows) {
+        // Wait for Windows PowerShell and its line editor to finish starting before sending input.
+        read_until(
+            &timeout_client,
+            &daemon,
+            &path,
+            &mut after,
+            &mut output,
+            b"PS ",
+        )
+        .await;
+    }
+    daemon
+        .post(&format!("{path}/resize"), json!({"rows":29,"cols":93}))
+        .await;
+    let command = if cfg!(windows) {
+        "if (Test-Path ./workbench.txt) { Write-Output ('ORQ_' + 'PTY_OK') } else { Get-Location }\r"
+    } else {
+        "test -f ./workbench.txt && printf 'ORQ_%s\\n' PTY_OK\r"
+    };
+    daemon
+        .post(&format!("{path}/input"), json!({"data":command}))
+        .await;
+    read_until(
+        &timeout_client,
+        &daemon,
+        &path,
+        &mut after,
+        &mut output,
+        b"ORQ_PTY_OK",
+    )
+    .await;
     let replay: Value = daemon.get(&path).await.json().await.unwrap();
     assert!(
         STANDARD

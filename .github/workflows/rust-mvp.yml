@@ -28,7 +28,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
-      - run: cargo +stable test --locked --release
+      - name: Probar el motor y la terminal
+        run: |
+          if ! cargo +stable test --locked --release > rust-tests.log 2>&1; then
+            cat rust-tests.log
+            detail="$(sed -n '/^No se recibió/p' rust-tests.log | head -n 1)"
+            if [ -n "$detail" ]; then
+              printf '::error::%s\n' "$detail"
+            fi
+            exit 1
+          fi
+          cat rust-tests.log
       - run: cargo +stable build --locked --release
       - name: Probar contraseña con OpenSSH del sistema
         timeout-minutes: 3
