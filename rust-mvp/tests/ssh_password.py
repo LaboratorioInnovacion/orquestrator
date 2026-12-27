@@ -112,11 +112,25 @@ class ModelFixture(BaseHTTPRequestHandler):
             self.reply({"connected": ["openai"], "all": [{"id": "openai", "models": {"fixture": {
                 "id": "fixture", "capabilities": {"input": {"text": True}, "output": {"text": True}},
             }}}]})
+        elif self.path == "/provider/auth":
+            self.reply({"openai": [{"type": "oauth", "label": "Codex device code"}]})
         else:
             self.send_error(404)
 
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        length = int(self.headers.get("Content-Length", 0))
+        data = json.loads(self.rfile.read(length)) if length else {}
+        if self.path == "/provider/openai/oauth/authorize":
+            self.reply({"url": "https://auth.openai.com/codex/device", "method": "auto",
+                        "instructions": "Enter code: TEST-2468"})
+            return
+        if self.path == "/provider/openai/oauth/callback":
+            self.server.relinks += 1
+            self.reply(True)
+            return
+        if self.path == "/instance/dispose":
+            self.reply(True)
+            return
         if self.path == "/session":
             self.reply({"id": "fixture", "permission": data["permission"]})
         elif self.path == "/session/fixture/message":
@@ -170,6 +184,46 @@ def check_workspace(call, ssh, provider, target):
         raise AssertionError("approval was accepted a second time")
 
 
+def check_local_improvement(call, provider, project):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(project), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Orquestrator Test")
+    git("config", "user.email", "test@example.invalid")
+    source = project / "local.txt"
+    source.write_text("versión confirmada", encoding="utf-8")
+    git("add", "--", source.name)
+    git("-c", "commit.gpgsign=false", "commit", "-qm", "Base")
+    source.write_text("borrador original", encoding="utf-8")
+    call("/model", {"model": "fixture"})
+    chat = call("/sessions", {"title": "Conversación antes del cambio"})
+    assert call("/codex/device", {})["state"] == "starting"
+    for _ in range(80):
+        if call("/codex/device")["state"] == "authorized":
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("device code authorization did not finish")
+    assert provider.relinks == 1
+    assert any(item["id"] == chat["id"] for item in call("/sessions"))
+    assert call("/settings")["selected"] == "fixture"
+
+    copy = call("/workbench/git/worktree", {"directory": str(project)})
+    assert copy["branch"].startswith("orq/mejora-")
+    sandbox = Path(copy["directory"]) / source.name
+    assert sandbox.read_text(encoding="utf-8") == "versión confirmada"
+    location = {"directory": str(sandbox.parent), "path": sandbox.name}
+    opened = call("/workbench/file", location)
+    proposal = call("/workbench/proposals", {
+        **location, "expected": opened["revision"], "instruction": "Actualizar el archivo local",
+    })
+    assert sandbox.read_text(encoding="utf-8") == "versión confirmada"
+    call("/workbench/proposals/" + proposal["id"] + "/apply", {})
+    assert sandbox.read_text(encoding="utf-8") == "versión aprobada\n"
+    assert source.read_text(encoding="utf-8") == "borrador original"
+
+
 def check(executable):
     with Fixture(("127.0.0.1", 0), SshHandler) as ssh, tempfile.TemporaryDirectory(
         prefix="Orquestrator SSH "
@@ -186,6 +240,7 @@ def check(executable):
         ssh.project = root / "project"
         ssh.project.mkdir()
         provider.prompts = []
+        provider.relinks = 0
         threading.Thread(target=provider.serve_forever, daemon=True).start()
         try:
             with subprocess.Popen(
@@ -227,6 +282,7 @@ def check(executable):
                     assert "password" not in patches
                     if sys.platform == "linux":
                         check_workspace(call, ssh, provider, server)
+                    check_local_improvement(call, provider, ssh.project)
                     result = post(path, {"password": "incorrecta"})
                     assert result["last_test"] == "authentication", ("incorrect password", result["last_test"])
                     attempts = len(ssh.auth_attempts)

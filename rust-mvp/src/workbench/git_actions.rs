@@ -1,10 +1,14 @@
-use super::{editor::safe_component, git_command, git_output, local_directory, require_live, run_git};
-use crate::{Api, App, bad, conflict};
+use super::{
+    editor::safe_component, git_command, git_output, local_directory, require_live, run_git,
+    run_git_with_timeout,
+};
+use crate::{Api, App, bad, conflict, unavailable};
 use axum::{Json, Router, extract::State, routing::post};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, path::Path, sync::Arc};
+use std::{fmt::Write as _, path::Path, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 static MUTATIONS: Mutex<()> = Mutex::const_new(());
 
@@ -55,6 +59,7 @@ struct Review {
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/workbench/git/changes", post(changes))
+        .route("/workbench/git/worktree", post(create_worktree))
         .route("/workbench/git/index", post(index))
         .route("/workbench/git/review", post(review))
         .route("/workbench/git/commit", post(commit))
@@ -70,6 +75,57 @@ async fn project(directory: &str) -> Api<std::path::PathBuf> {
         return Err(bad("Elegí la carpeta raíz del repositorio de Git."));
     }
     Ok(path)
+}
+
+#[derive(Serialize)]
+struct Worktree {
+    directory: String,
+    branch: String,
+}
+
+async fn create_worktree(
+    State(app): State<Arc<App>>,
+    Json(input): Json<Repository>,
+) -> Api<Json<Worktree>> {
+    require_live(&app)?;
+    let root = project(&input.directory).await?;
+    let _guard = MUTATIONS.lock().await;
+    checked_output(&root, &["rev-parse", "--verify", "HEAD"]).await?;
+    tokio::fs::create_dir_all(&app.project_worktrees)
+        .await
+        .map_err(|_| unavailable("No se pudo crear el directorio de copias de trabajo."))?;
+    let id = Uuid::new_v4().simple().to_string();
+    let branch = format!("orq/mejora-{}", &id[..12]);
+    let path = app.project_worktrees.join(&id);
+    let directory = path
+        .to_str()
+        .ok_or_else(|| bad("La ruta de las copias de trabajo no es UTF-8."))?;
+    let empty_hooks = tempfile::tempdir_in(&app.project_worktrees)
+        .map_err(|_| unavailable("No se pudo preparar la copia de trabajo."))?;
+    let mut hooks_option = std::ffi::OsString::from("core.hooksPath=");
+    hooks_option.push(empty_hooks.path());
+    let mut command = git_command(&root);
+    command
+        .arg("-c")
+        .arg(hooks_option)
+        .args(["worktree", "add", "-b", &branch, "--"])
+        .arg(&path)
+        .arg("HEAD");
+    let (_, truncated) = run_git_with_timeout(
+        command,
+        "Git no pudo crear una copia sobre el último commit. Revisá los permisos del repositorio.",
+        Duration::from_secs(60),
+    )
+    .await?;
+    if truncated {
+        return Err(unavailable(
+            "La copia de trabajo superó el límite de salida de Git.",
+        ));
+    }
+    Ok(Json(Worktree {
+        directory: directory.to_owned(),
+        branch,
+    }))
 }
 
 async fn read_changes(root: &Path) -> Api<Vec<Change>> {

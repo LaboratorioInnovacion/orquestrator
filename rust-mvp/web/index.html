@@ -233,6 +233,7 @@
       <label for="workbench-directory">Carpeta local del proyecto</label>
       <input id="workbench-directory" placeholder="Ruta absoluta · opcional para abrir la terminal" spellcheck="false" autocomplete="off">
       <button id="workbench-folder-open" type="button" class="secondary">Abrir carpeta</button>
+      <button id="workbench-worktree" type="button" class="secondary">Crear copia de trabajo</button>
       <button id="workspace-ssh-close" type="button" class="secondary" hidden>Cerrar proyecto SSH</button>
       <p id="workbench-directory-status" role="status" hidden></p>
       <section id="workbench-editor" class="workbench-editor" aria-label="Editor del proyecto" hidden>
@@ -273,9 +274,9 @@
           <p id="workspace-assistant-path"></p>
           <label for="workspace-assistant-instruction">Cambio que querés hacer</label>
           <textarea id="workspace-assistant-instruction" rows="3" maxlength="2000" required></textarea>
-          <label for="workspace-assistant-context">Búsqueda adicional en el proyecto (opcional)</label>
+          <label id="workspace-assistant-context-label" for="workspace-assistant-context">Búsqueda adicional en el proyecto (opcional)</label>
           <input id="workspace-assistant-context" maxlength="120" autocomplete="off">
-          <p>Codex recibe el archivo seleccionado y las coincidencias de la búsqueda adicional.</p>
+          <p id="workspace-assistant-disclosure"></p>
           <button id="workspace-assistant-generate" type="submit">Generar propuesta</button>
         </form>
         <p id="workspace-assistant-status" role="status"></p>

@@ -36,6 +36,36 @@ export function setupWorkbench(api) {
     }
   };
 
+  const worktree = $('workbench-worktree');
+  let worktreeVersion = 0;
+  worktree.onclick = async () => {
+    const folder = directory.value.trim();
+    if (!folder) {
+      directoryStatus.textContent = 'Ingresá la carpeta raíz del repositorio local.';
+      directoryStatus.hidden = false;
+      directory.focus();
+      return;
+    }
+    const ticket = ++worktreeVersion;
+    worktree.disabled = true;
+    directoryStatus.textContent = 'Creando una copia desde el último commit…';
+    directoryStatus.hidden = false;
+    try {
+      const created = await api('/workbench/git/worktree', {directory:folder});
+      if (ticket !== worktreeVersion) return;
+      directoryStatus.textContent = 'Copia creada en ' + created.directory + ' · Rama ' + created.branch;
+      if (directory.value.trim() !== folder || !editor.openRoot(created.directory)) return;
+      editorScope = undefined;
+      closeRemote.hidden = true;
+      directory.value = created.directory;
+      gitActions.reset();
+    } catch (error) {
+      if (ticket === worktreeVersion) directoryStatus.textContent = error.message;
+    } finally {
+      if (ticket === worktreeVersion) worktree.disabled = false;
+    }
+  };
+
   async function remoteWorkspace(session, showWorkspace, stillCurrent) {
     const version = ++remoteVersion;
     const target = await api('/sessions/' + session + '/server');
@@ -383,6 +413,8 @@ export function setupWorkbench(api) {
     status.textContent = '';
     editor.reset();
     remoteVersion++;
+    worktreeVersion++;
+    worktree.disabled = false;
     editorScope = undefined;
     directoryStatus.hidden = true;
     remoteTarget = undefined;

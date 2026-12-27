@@ -48,11 +48,11 @@ struct Listing {
 }
 
 #[derive(Serialize)]
-struct Document {
-    text: String,
-    revision: String,
+pub(crate) struct Document {
+    pub text: String,
+    pub revision: String,
     newline: &'static str,
-    writable: bool,
+    pub writable: bool,
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -240,31 +240,67 @@ fn document(bytes: &[u8], permissions: &fs::Permissions) -> Api<Document> {
 
 async fn open(State(app): State<Arc<App>>, Json(input): Json<Location>) -> Api<Json<Document>> {
     require_live(&app)?;
+    Ok(Json(open_file(input.directory, input.path).await?))
+}
+
+pub(crate) async fn proposal_directory(directory: String) -> Api<String> {
     blocking(move || {
-        let file = resolve(&input.directory, &input.path)?;
+        let root = resolve(&directory, "")?;
+        if root.components().any(|part| {
+            part.as_os_str().to_str().is_some_and(|name| {
+                [".ssh", ".gnupg", ".aws", ".kube", ".codex"]
+                    .iter()
+                    .any(|reserved| name.eq_ignore_ascii_case(reserved))
+            })
+        }) {
+            return Err(bad(
+                "Elegí una carpeta de proyecto fuera de los almacenes de credenciales.",
+            ));
+        }
+        root.into_os_string()
+            .into_string()
+            .map_err(|_| bad("La carpeta del proyecto no es UTF-8."))
+    })
+    .await
+}
+
+pub(crate) async fn open_file(directory: String, path: String) -> Api<Document> {
+    blocking(move || {
+        let file = resolve(&directory, &path)?;
         let (bytes, permissions) = read(&file)?;
-        Ok(Json(document(&bytes, &permissions)?))
+        document(&bytes, &permissions)
     })
     .await
 }
 
 async fn save(State(app): State<Arc<App>>, Json(input): Json<Save>) -> Api<Json<Document>> {
     require_live(&app)?;
+    Ok(Json(
+        save_file(input.directory, input.path, input.revision, input.text).await?,
+    ))
+}
+
+pub(crate) async fn save_file(
+    directory: String,
+    relative: String,
+    expected: String,
+    text: String,
+) -> Api<Document> {
     blocking(move || {
         let _write = WRITES.lock().unwrap();
         let changed = || conflict("El archivo cambió en disco. Copiá tu borrador o recargá la versión del disco para reconciliar los cambios.");
-        let path = resolve(&input.directory, &input.path)?;
+        let path = resolve(&directory, &relative)?;
         let (before, permissions) = read(&path)?;
-        if input.revision != revision(&before) {
+        if expected != revision(&before) {
             return Err(changed());
         }
         let existing = document(&before, &permissions)?;
         if !existing.writable {
             return Err(bad("El archivo está marcado como de solo lectura."));
         }
-        let normalized = input.text.replace("\r\n", "\n").replace('\r', "\n");
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         if normalized == existing.text {
-            return Ok(Json(existing));
+            return Ok(existing);
         }
         let mut bytes = if before.starts_with(b"\xef\xbb\xbf") {
             b"\xef\xbb\xbf".to_vec()
@@ -285,11 +321,11 @@ async fn save(State(app): State<Arc<App>>, Json(input): Json<Save>) -> Api<Json<
         scratch.write_all(&bytes).map_err(path_error)?;
         scratch.as_file().set_permissions(permissions).map_err(path_error)?;
         scratch.as_file().sync_all().map_err(path_error)?;
-        let current = resolve(&input.directory, &input.path)?;
+        let current = resolve(&directory, &relative)?;
         if current != path || read(&current)?.0 != before {
             return Err(changed());
         }
         scratch.persist(current).map_err(|err| path_error(err.error))?;
-        Ok(Json(result))
+        Ok(result)
     }).await
 }

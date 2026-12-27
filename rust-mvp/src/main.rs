@@ -102,6 +102,7 @@ struct App {
     control: Mutex<Control>,
     server_tests: servers::ServerTests,
     workspace_proposals: servers::WorkspaceProposals,
+    project_worktrees: PathBuf,
     terminals: workbench::Terminals,
     shutdown: CancellationToken,
 }
@@ -216,9 +217,9 @@ async fn start_link(State(app): State<Arc<App>>) -> Api<Json<Link>> {
         if control.link.pending() {
             return Ok(Json(control.link.clone()));
         }
-        if !control.active.is_empty() {
+        if !control.active.is_empty() || app.workspace_proposals.has_active_requests() {
             return Err(conflict(
-                "Esperá a que terminen las ejecuciones antes de vincular Codex.",
+                "Esperá a que terminen las ejecuciones y propuestas antes de vincular o cambiar de cuenta.",
             ));
         }
         control.link = Link::Starting;
@@ -808,6 +809,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }),
         server_tests: servers::ServerTests::default(),
         workspace_proposals: servers::WorkspaceProposals::default(),
+        project_worktrees: data.join("worktrees"),
         terminals: workbench::Terminals::default(),
         shutdown: CancellationToken::new(),
     });

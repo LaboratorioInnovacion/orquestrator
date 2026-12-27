@@ -111,7 +111,7 @@ function startDesktop() {
     ['Nueva sesión', 'Ctrl+N', () => { $('show-chat').click(); $('new-chat').click(); }],
     ['Abrir sesiones', 'Ctrl+O', () => { $('show-chat').click(); $('sessions').querySelector('button')?.focus(); }],
     ['Panel de Codex', 'Ctrl+M', () => { $('show-chat').click(); $('composer-model').click(); }],
-    ['Vincular Codex', '', () => { $('show-chat').click(); $('codex').open = true; $('link').click(); }],
+    ['Vincular o cambiar cuenta de Codex', '', () => { $('show-chat').click(); $('codex').open = true; $('link').click(); }],
     ['Proyectos', '', () => $('show-projects').click()],
     ['Servidores SSH', '', () => $('show-servers').click()],
     ['Cancelar ejecución', 'Esc', () => { if (!$('cancel').hidden) $('cancel').click(); }],

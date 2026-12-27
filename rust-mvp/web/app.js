@@ -175,7 +175,8 @@ function showDevice(link, diagnostic) {
   $('code').textContent = link.state === 'waiting' ? link.code : '';
   const busy = ['starting','waiting'].includes(link.state);
   $('link').disabled = busy || !!currentRun;
-  $('device-status').textContent = link.state === 'waiting' ? 'Esperando autorización de OpenAI.'
+  $('link').textContent = activeSettings.connected ? 'Cambiar cuenta de Codex' : 'Vincular Codex';
+  $('device-status').textContent = link.state === 'waiting' ? 'Abrí la página de OpenAI y elegí la cuenta que querés autorizar. Podés usar una ventana privada.'
     : link.state === 'starting' ? 'Solicitando código…'
     : link.state === 'failed' ? link.message
     : diagnostic ?? (activeSettings.connected

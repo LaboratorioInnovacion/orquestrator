@@ -66,12 +66,27 @@ La primera entrega integra una terminal humana local con directorio seleccionabl
 | Entrega | Recorrido que debe poder probarse |
 | --- | --- |
 | Proyecto local y SSH | Abrir archivos, editarlos y revisar diffs. La preparación y confirmación de commits desde el panel está disponible para Git local. |
-| Herramientas del agente | En el editor SSH vinculado al chat, buscar texto y pedir a Codex un cambio sobre el archivo seleccionado. La revisión compara el contenido anterior y el propuesto, y exige aprobación y una revisión vigente. Las propuestas viven en memoria y caducan tras 15 minutos. Quedan pendientes las propuestas de varios archivos y el registro persistente de aprobaciones. |
+| Herramientas del agente | Pedir a Codex un cambio sobre un archivo abierto en el editor local o por SSH. En SSH, buscar texto y adjuntar coincidencias como contexto. La revisión compara el contenido anterior y el propuesto, y exige aprobación y una revisión vigente. Las propuestas viven en memoria y caducan tras 15 minutos. Quedan pendientes las propuestas de varios archivos y el registro persistente de aprobaciones. |
 | Ejecución y Git | Ejecutar compilaciones o pruebas con límites, salida en vivo y cancelación. Revisar el índice, hacer commits por SSH y confirmar el push por separado. |
 | Contexto y extensiones | Cargar instrucciones y skills versionadas del proyecto, habilitar herramientas MCP por perfil y guardar resúmenes para retomar sesiones largas. |
 | Delegación y automatización | Delegar tareas acotadas con su propio contexto, revisar sus resultados y programar ejecuciones con avisos por texto y voz. |
 
 La [comparación entre Herdr y OpenCode](INVESTIGACION-HERDR-OPENCODE.md) documenta las referencias consultadas para estas decisiones.
+
+## Mejoras del propio Orquestrator
+
+El SDD describe el producto y sus límites. El ciclo de mejora requiere una lista de tareas elegibles y un ejecutor que registre, pruebe y entregue cada cambio. El flujo disponible permite crear una copia Git desde `HEAD` en el directorio de datos y abrirla directamente en **Desarrollo**. Cada copia tiene una rama local `orq/mejora-*`.
+
+1. Elegir una tarea acotada con resultado observable. Para un primer ciclo, usar un error reproducible o una mejora de documentación con criterio de aceptación.
+2. Crear la copia desde el último commit y registrar la revisión base. El contenido sin guardar o sin confirmar de la carpeta original queda fuera de la copia.
+3. Solicitar a Codex una propuesta sobre el archivo seleccionado. Revisar el antes y después, aprobar el cambio y verificar la revisión al escribir.
+4. Ejecutar las pruebas del proyecto desde la terminal de la copia, revisar el diff y confirmar el commit local. La integración en la rama de desarrollo y la publicación firmada son decisiones separadas.
+
+La automatización posterior necesita una cola explícita y un presupuesto por tarea, un catálogo de verificaciones autorizadas, estados durables de ejecución y un registro de revisiones y aprobaciones. Las ejecuciones usarán una copia por tarea y terminarán en una propuesta de cambio verificable. El cierre de una tarea exige conservar el resultado de las pruebas y registrar la referencia exacta revisada. La integración y la publicación requerirán una decisión humana.
+
+## Cambio de cuenta de Codex
+
+El panel muestra **Cambiar cuenta de Codex** cuando OpenCode está vinculado. El flujo solicita un código nuevo y actualiza el proveedor al completar su autorización en OpenAI. El daemon evita iniciar el cambio mientras haya ejecuciones o generación de propuestas y no despacha más trabajo de modelo durante el cambio. Los chats siguen en SQLite y la selección de modelo se muestra si también figura en el catálogo vigente. Este diseño tiene una cuenta activa por proveedor y un cambio manual.
 
 ## Próximas entregas
 

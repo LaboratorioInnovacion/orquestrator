@@ -19,7 +19,7 @@ export function setupEditor(api) {
   let opening = false;
   let remote = false;
   const assistant = setupWorkspaceAssistant({
-    context: () => remote && root ? {directory:root, file:current, request, dirty:dirty()} : undefined,
+    context: () => root ? {directory:root, file:current, request, remote, dirty:dirty()} : undefined,
     openFile: path => void loadFile(path),
     applied: async path => { if (current?.path === path) await loadFile(path, {reload:true}); },
   });
@@ -136,7 +136,20 @@ export function setupEditor(api) {
     root = folder;
     assistant.reset();
     remote = ssh;
-    request = transport;
+    request = ssh ? transport : (route, body, method) => {
+      if (route === '/workbench/proposals') {
+        const {search, ...input} = body;
+        void search;
+        return transport(route, input);
+      }
+      if (route === '/workbench/apply-proposal' || route === '/workbench/discard-proposal') {
+        const proposal = '/workbench/proposals/' + encodeURIComponent(body.id);
+        return route === '/workbench/apply-proposal'
+          ? transport(proposal + '/apply', {})
+          : transport(proposal, undefined, 'DELETE');
+      }
+      return transport(route, body, method);
+    };
     $('workbench-root').textContent = label;
     clearFile();
     section.hidden = false;

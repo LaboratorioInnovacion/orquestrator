@@ -1,4 +1,4 @@
-mod editor;
+pub(crate) mod editor;
 mod git_actions;
 
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
@@ -486,10 +486,22 @@ fn git_command(path: &std::path::Path) -> Command {
 }
 
 async fn git_output(process: Command) -> Api<(Vec<u8>, bool)> {
-    run_git(process, "Git no pudo abrir ese repositorio local. Revisá la carpeta y sus permisos.").await
+    run_git(
+        process,
+        "Git no pudo abrir ese repositorio local. Revisá la carpeta y sus permisos.",
+    )
+    .await
 }
 
-async fn run_git(mut process: Command, error_message: &'static str) -> Api<(Vec<u8>, bool)> {
+async fn run_git(process: Command, error_message: &'static str) -> Api<(Vec<u8>, bool)> {
+    run_git_with_timeout(process, error_message, Duration::from_secs(12)).await
+}
+
+async fn run_git_with_timeout(
+    mut process: Command,
+    error_message: &'static str,
+    timeout: Duration,
+) -> Api<(Vec<u8>, bool)> {
     process
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -503,7 +515,7 @@ async fn run_git(mut process: Command, error_message: &'static str) -> Api<(Vec<
         .take()
         .ok_or_else(|| unavailable("No se pudo leer la salida de Git."))?;
     let mut buffer = Vec::new();
-    let result = time::timeout(Duration::from_secs(12), async {
+    let result = time::timeout(timeout, async {
         (&mut stdout)
             .take(128 * 1024 + 1)
             .read_to_end(&mut buffer)

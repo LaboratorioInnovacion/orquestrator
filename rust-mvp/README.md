@@ -16,6 +16,8 @@ En **Desarrollo**, indicá la ruta absoluta de un proyecto y pulsá **Abrir carp
 
 En **Git local → Preparar archivos**, elegí qué archivos incluir o quitar del índice. En **Revisar commit**, comprobá el diff de todo el índice y escribí el mensaje antes de confirmar. El commit usa la identidad, firma y hooks configurados en Git. Los commits se quedan en el repositorio local hasta que hagas un push por separado. Usá la carpeta raíz del repositorio para estas acciones.
 
+Para trabajar sobre el propio Orquestrator, elegí la raíz de su repositorio en **Desarrollo** y pulsá **Crear copia de trabajo**. Se abre una carpeta nueva desde el último commit, en una rama Git local. Abrí un archivo y usá **Proponer cambio con Codex**. Después de aprobarlo, podés revisar el diff, correr pruebas desde la terminal y hacer un commit en la rama de la copia. El flujo actual admite una propuesta de un solo archivo por vez y la ejecución de pruebas se inicia manualmente.
+
 En un chat vinculado a un VPS, pulsá **Abrir terminal SSH** y confirmá la dirección. Se usan OpenSSH y la clave de host guardada. Podés usar una contraseña puntual en conexiones directas y una clave SSH para conexiones directas o por bastión. La terminal permite usar Git y el editor que tengas instalado en el VPS. Tus pulsaciones y su salida quedan en el panel de terminal. El modelo no recibe la transcripción ni el control de ese panel. **Clonar repositorio** y **Buscar parches** siguen disponibles como acciones separadas del chat.
 
 En un chat vinculado, **Abrir proyecto SSH** abre una carpeta absoluta de ese VPS en el editor de **Desarrollo**. Podés navegar carpetas, editar archivos UTF-8 de hasta 64 KiB y consultar sus diffs de Git. El VPS necesita Linux, Python 3 en `/usr/bin/python3` y Git para los diffs. El editor rechaza enlaces y avisa si el archivo cambió antes de guardar. La contraseña opcional se mantiene en memoria mientras ese editor remoto está abierto. Cerralo con **Cerrar proyecto SSH** al terminar. Para preparar archivos o hacer commits en el VPS, usá su terminal SSH.
@@ -29,6 +31,9 @@ El terminal gráfico usa xterm.js 6.0.0 y su complemento de ajuste de tamaño 0.
 ## Panel de Codex e imágenes
 
 En **Chat**, el panel lateral reúne la conexión de Codex, la selección de modelos, la búsqueda de conversaciones y el botón para iniciar una nueva. Junto al compositor podés abrir el selector del modelo activo. Los modelos marcados **Imágenes** declaran compatibilidad con entrada visual en OpenCode.
+
+Para usar otra cuenta, abrí **Conexión con Codex → Cambiar cuenta de Codex**, generá un código y autorizalo desde el navegador con la otra cuenta. Si OpenAI abre la cuenta anterior, usá una ventana privada. Los chats se conservan. Si cambia el catálogo, elegí un modelo disponible en la nueva cuenta.
+
 
 Pegá una captura con **Ctrl+V** en el compositor, soltala allí o usá **Adjuntar imagen**. Podés ampliarla o quitarla antes de enviar. Se aceptan PNG, JPEG y WebP, hasta cuatro imágenes de 4 MiB cada una y 8 MiB en total. Las imágenes enviadas se guardan en el historial local y se envían al modelo como archivos en ese turno. Las respuestas posteriores conservan el contexto textual y no vuelven a transmitir automáticamente las imágenes anteriores. La demo permite probar la interfaz y el historial sin enviar datos al proveedor.
 

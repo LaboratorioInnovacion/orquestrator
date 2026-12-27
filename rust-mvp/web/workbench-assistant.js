@@ -29,7 +29,7 @@ export function setupWorkspaceAssistant({context, openFile, applied}) {
 
   function sync() {
     const active = context();
-    search.hidden = !active;
+    search.hidden = !active?.remote;
     open.hidden = !active;
     open.disabled = !active?.file?.writable || active.dirty;
     open.title = active?.dirty ? 'Guardá el borrador antes de solicitar una propuesta.' : '';
@@ -75,6 +75,12 @@ export function setupWorkspaceAssistant({context, openFile, applied}) {
     form.hidden = false;
     form.reset();
     extra.value = '';
+    $('workspace-assistant-context-label').hidden = !selected.remote;
+    extra.hidden = !selected.remote;
+    $('workspace-assistant-disclosure').textContent = selected.remote
+      ? 'Codex recibe el archivo seleccionado y las coincidencias de la búsqueda adicional.'
+      : 'Codex recibe el archivo seleccionado.';
+    apply.textContent = selected.remote ? 'Aprobar y aplicar al VPS' : 'Aprobar y aplicar';
     review.hidden = true;
     status.textContent = '';
     $('workspace-assistant-path').textContent = selected.directory + '/' + selected.file.path;
@@ -127,7 +133,7 @@ export function setupWorkspaceAssistant({context, openFile, applied}) {
     try {
       await selected.request('/workbench/apply-proposal', {id:proposal.id});
       await applied(selected.file.path);
-      status.textContent = 'Propuesta aplicada al VPS.';
+      status.textContent = selected.remote ? 'Propuesta aplicada al VPS.' : 'Propuesta aplicada al archivo local.';
     } catch (error) {
       status.textContent = error.message + ' Abrí una revisión nueva para volver a intentar.';
     } finally {
