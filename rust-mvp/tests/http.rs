@@ -1216,7 +1216,23 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
                     .await
                     .unwrap();
                 *after = snapshot["cursor"].as_u64().unwrap();
+                let previous = output.len();
                 output.extend(STANDARD.decode(snapshot["data"].as_str().unwrap()).unwrap());
+                // ConPTY queries the terminal cursor before it renders PowerShell.
+                // xterm.js answers in the app; the API-only test supplies its reply here.
+                let query = b"\x1b[6n";
+                let replies = output[previous.saturating_sub(query.len() - 1)..]
+                    .windows(query.len())
+                    .filter(|part| *part == query)
+                    .count();
+                if replies > 0 {
+                    daemon
+                        .post(
+                            &format!("{path}/input"),
+                            json!({"data":"\x1b[1;1R".repeat(replies)}),
+                        )
+                        .await;
+                }
                 if output.windows(expected.len()).any(|part| part == expected) {
                     break true;
                 }
