@@ -1,14 +1,18 @@
 """Exercise the actual system OpenSSH client with a throwaway loopback server."""
 import argparse
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import secrets
 import shutil
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.request
+from urllib.error import HTTPError
 from pathlib import Path
 
 import paramiko
@@ -53,13 +57,27 @@ class SshHandler(socketserver.BaseRequestHandler):
                 if channel and session.executed.wait(5):
                     if session.command == b"/usr/bin/python3 -I -":
                         channel.settimeout(5)
-                        received = channel.makefile("rb").read(16384)
-                        if b"import apt_pkg" not in received:
+                        received = channel.makefile("rb").read(96 * 1024)
+                        if received.startswith(b"ORQ_REQUEST = '") and sys.platform == "linux":
+                            line = received.split(b"\n", 1)[0]
+                            encoded = line.removeprefix(b"ORQ_REQUEST = '").removesuffix(b"'")
+                            payload = json.loads(base64.b64decode(encoded, validate=True))
+                            if payload["directory"] != str(self.server.project):
+                                channel.send_exit_status(1)
+                                return
+                            helper = Path(__file__).resolve().parents[1] / "src/servers/workspace.py"
+                            result = subprocess.run(
+                                [sys.executable, "-I", "-"], input=line + b"\n" + helper.read_bytes(),
+                                capture_output=True, check=True, timeout=5,
+                            )
+                            channel.sendall(result.stdout)
+                        elif b"import apt_pkg" in received:
+                            report = {"ubuntu": "noble", "oldest_index": 1735689600,
+                                      "total": 0, "packages": []}
+                            channel.sendall(("ORQ_PATCHES_V1 " + json.dumps(report) + "\n").encode())
+                        else:
                             channel.send_exit_status(1)
                             return
-                        report = {"ubuntu": "noble", "oldest_index": 1735689600,
-                                  "total": 0, "packages": []}
-                        channel.sendall(("ORQ_PATCHES_V1 " + json.dumps(report) + "\n").encode())
                     channel.send_exit_status(0)
                     channel.shutdown_write()
                     # Keep the transport alive while OpenSSH processes the exit status
@@ -77,10 +95,85 @@ class Fixture(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+class ModelFixture(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, data):
+        encoded = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def do_GET(self):
+        if self.path == "/provider":
+            self.reply({"connected": ["openai"], "all": [{"id": "openai", "models": {"fixture": {
+                "id": "fixture", "capabilities": {"input": {"text": True}, "output": {"text": True}},
+            }}}]})
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/session":
+            self.reply({"id": "fixture", "permission": data["permission"]})
+        elif self.path == "/session/fixture/message":
+            self.server.prompts.append(json.loads(json.loads(data["parts"][0]["text"])[0]["content"]))
+            self.reply({"parts": [{"type": "text", "text": json.dumps({
+                "summary": "Cambiar una línea", "text": "versión aprobada\n",
+            })}]})
+        else:
+            self.send_error(404)
+
+    def do_DELETE(self):
+        self.reply({"deleted": True})
+
+
+def check_workspace(call, ssh, provider, target):
+    call("/model", {"model": "fixture"})
+    chat = call("/sessions", {"title": "Prueba de propuesta", "server_id": target["id"]})
+    base = "/sessions/" + chat["id"]
+    destination = call(base + "/server")
+    file = ssh.project / "prueba.txt"
+    file.write_text("versión inicial\n", encoding="utf-8")
+    (ssh.project / ".env").write_text("versión secreta", encoding="utf-8")
+    common = {"revision": destination["revision"], "password": ssh.password,
+              "directory": str(ssh.project)}
+    opened = call(base + "/workspace", {**common, "path": file.name, "operation": {"kind": "open"}})
+    requirement = {**common, "expected": opened["revision"], "path": file.name,
+                   "instruction": "Cambiar la línea", "search": "versión"}
+    proposal = call(base + "/workspace/proposals", requirement)
+    assert proposal["after"] == "versión aprobada\n"
+    assert file.read_text(encoding="utf-8") == "versión inicial\n", "proposal wrote to the VPS before approval"
+    context = provider.prompts[-1]
+    assert context["original"] == "versión inicial\n"
+    assert [hit["path"] for hit in context["search_context"]["matches"]] == [file.name]
+    assert ssh.password not in json.dumps(context) and "versión secreta" not in json.dumps(context, ensure_ascii=False)
+    competing = call(base + "/workspace/proposals", requirement)
+    apply = base + "/workspace/proposals/" + proposal["id"] + "/apply"
+    call(apply, {"password": ssh.password})
+    assert file.read_text(encoding="utf-8") == "versión aprobada\n"
+    stale = base + "/workspace/proposals/" + competing["id"] + "/apply"
+    try:
+        call(stale, {"password": ssh.password})
+    except HTTPError as error:
+        assert error.code == 409
+    else:
+        raise AssertionError("a stale proposal overwrote the approved revision")
+    try:
+        call(apply, {"password": ssh.password})
+    except HTTPError as error:
+        assert error.code == 404
+    else:
+        raise AssertionError("approval was accepted a second time")
+
+
 def check(executable):
     with Fixture(("127.0.0.1", 0), SshHandler) as ssh, tempfile.TemporaryDirectory(
         prefix="Orquestrator SSH "
-    ) as directory:
+    ) as directory, ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture) as provider:
         ssh.host_key = paramiko.RSAKey.generate(2048)
         ssh.password = "päss-" + secrets.token_urlsafe(20)
         ssh.auth_attempts = []
@@ -90,24 +183,32 @@ def check(executable):
         copied = root / executable.name
         shutil.copy2(executable, copied)
         data = root / "data"
+        ssh.project = root / "project"
+        ssh.project.mkdir()
+        provider.prompts = []
+        threading.Thread(target=provider.serve_forever, daemon=True).start()
         try:
             with subprocess.Popen(
                 [str(copied), "--no-browser", "--port", "0", "--data", str(data),
-                 "--opencode-url", "http://127.0.0.1:1"],
+                 "--opencode-url", "http://127.0.0.1:" + str(provider.server_address[1])],
                 stdout=subprocess.PIPE, text=True, encoding="utf-8",
             ) as daemon:
                 try:
                     base = daemon.stdout.readline().strip().removeprefix("Panel: ")
                     token = daemon.stdout.readline().strip().removeprefix("Token del panel: ")
 
-                    def post(path, payload):
+                    def call(path, payload=None):
                         request = urllib.request.Request(
-                            base + "/api/servers" + path, data=json.dumps(payload).encode(),
+                            base + "/api" + path,
+                            data=None if payload is None else json.dumps(payload).encode(),
                             headers={"Authorization": "Bearer " + token,
                                      "Content-Type": "application/json"},
                         )
                         with urllib.request.urlopen(request, timeout=25) as response:
                             return json.load(response)
+
+                    def post(path, payload):
+                        return call("/servers" + path, payload)
 
                     endpoint = {"host": "127.0.0.1", "port": ssh.server_address[1], "jump": None}
                     candidate = post("/discover-key", endpoint)
@@ -124,6 +225,8 @@ def check(executable):
                     assert patches["inventory"]["ubuntu"] == "noble", "SSH script result"
                     assert patches["inventory"]["total"] == 0
                     assert "password" not in patches
+                    if sys.platform == "linux":
+                        check_workspace(call, ssh, provider, server)
                     result = post(path, {"password": "incorrecta"})
                     assert result["last_test"] == "authentication", ("incorrect password", result["last_test"])
                     attempts = len(ssh.auth_attempts)
@@ -140,6 +243,7 @@ def check(executable):
                     daemon.terminate()
         finally:
             ssh.shutdown()
+            provider.shutdown()
         for file in data.iterdir():
             if file.is_file():
                 assert ssh.password.encode() not in file.read_bytes(), "secret persisted"
