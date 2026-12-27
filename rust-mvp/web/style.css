@@ -142,3 +142,37 @@ summary { cursor:pointer; }
   .desktop .top #provider-label { flex:1 1 120px; min-width:0; overflow-wrap:anywhere; }
   .desktop .top #desktop-commands { margin-left:0; }
 }
+
+.chat-sidebar { display:flex; flex-direction:column; gap:12px; }
+.chat-sidebar-title { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+.chat-sidebar-title > strong { font-size:1.14rem; }
+#codex-badge { font-size:.78rem; color:#a1dbcc; }
+.chat-sidebar #codex { padding-bottom:12px; }
+.chat-sidebar #device-status { font-size:.85rem; overflow-wrap:anywhere; }
+.chat-sidebar #model-form { margin-top:8px; }
+.chat-sidebar #model { width:100%; }
+.chat-sidebar-actions { display:grid; gap:8px; }
+.chat-sidebar #new-chat { width:100%; text-align:center; }
+.chat-sidebar h2, .chat-sidebar #sessions { margin:0; }
+.chat-sidebar #named-chat { font-size:.84rem; padding-bottom:8px; }
+.chat-sidebar #create { margin-top:8px; }
+.compose-tools { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+#composer-model { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+#send { margin-left:auto; }
+#image-status { margin:6px 0; font-size:.85rem; color:#e6bd7c; }
+#image-status:empty, .message p:empty { display:none; }
+#image-draft, .message-images { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 10px; }
+.message-images { margin:8px 0 0; }
+#image-draft li { display:grid; align-content:start; gap:4px; }
+#image-draft li button, .message-images li button { margin:0; padding:4px; }
+.image-preview { display:grid; place-items:center; color:inherit; background:#1d2837; border:1px solid #526075; }
+.image-preview img { width:76px; height:66px; object-fit:contain; }
+.message-images li { min-height:66px; font-size:.8rem; }
+.image-viewer { width:min(980px,calc(100% - 32px)); color:#f1f4f9; background:#141b26; border:1px solid #43516d; border-radius:12px; padding:12px; }
+.image-viewer::backdrop { background:#000b; }
+#image-expanded { display:block; margin:12px auto 0; max-width:100%; max-height:75vh; object-fit:contain; }
+.desktop .chat-sidebar #new-chat { border-color:#4a605a; background:#233330; color:#d6ede7; }
+.desktop .image-preview { background:#222; border-color:#484848; }
+@media (max-width:740px) {
+  .chat-sidebar #sessions { max-height:170px; overflow:auto; }
+}

@@ -1,3 +1,4 @@
+mod chat_images;
 mod db;
 mod memory;
 mod opencode;
@@ -8,7 +9,7 @@ mod servers;
 
 use axum::{
     Json, Router,
-    extract::{Path as RoutePath, Query, Request, State},
+    extract::{DefaultBodyLimit, Path as RoutePath, Query, Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{
@@ -290,6 +291,8 @@ async fn history(
 #[derive(Deserialize)]
 struct Prompt {
     prompt: String,
+    #[serde(default)]
+    images: Vec<chat_images::ImageInput>,
 }
 
 async fn start_run(
@@ -298,22 +301,36 @@ async fn start_run(
     Json(body): Json<Prompt>,
 ) -> Api<Json<Value>> {
     let prompt = body.prompt.trim();
-    if prompt.is_empty() || prompt.len() > 12_000 {
-        return Err(bad("Escribí un mensaje de hasta 12.000 bytes."));
+    if prompt.len() > 12_000 || (prompt.is_empty() && body.images.is_empty()) {
+        return Err(bad(
+            "Escribí un mensaje de hasta 12.000 bytes o adjuntá una imagen.",
+        ));
     }
+    let images = chat_images::validate(body.images)?;
     if !app.db.exists(&session)? {
         return Err(missing());
     }
     let model = app
         .selected_model()?
         .ok_or_else(|| bad("Primero vinculá Codex y elegí un modelo."))?;
+    if !images.is_empty()
+        && let Provider::Codex(client) = &app.provider
+    {
+        let (_, models) = client.models().await.map_err(unavailable)?;
+        if !models
+            .iter()
+            .any(|entry| entry.id == model && entry.accepts_images)
+        {
+            return Err(bad("Elegí un modelo de Codex que acepte imágenes."));
+        }
+    }
     let id = Uuid::new_v4().to_string();
     let cancellation = app.shutdown.child_token();
     let past = {
         let mut control = app.control.lock().unwrap();
         control.check_run_capacity()?;
         let past = app.db.history(&session)?;
-        if let Err(error) = app.db.start(&id, &session, prompt, &model) {
+        if let Err(error) = app.db.start(&id, &session, prompt, &model, &images) {
             if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(conflict(
                     "Ya hay una respuesta en curso en esta conversación.",
@@ -329,14 +346,17 @@ async fn start_run(
         id.clone(),
         model,
         prompt.to_owned(),
-        RunKind::Chat(past),
+        RunKind::Chat { past, images },
         cancellation,
     ));
     Ok(Json(json!({"run":id})))
 }
 
 enum RunKind {
-    Chat(Vec<db::Run>),
+    Chat {
+        past: Vec<db::Run>,
+        images: Vec<chat_images::Image>,
+    },
     Task(String),
     Plan(db::drafts::DraftRequest),
 }
@@ -354,7 +374,12 @@ async fn run(
             let example;
             let proposal;
             let chunks = match &kind {
-                RunKind::Chat(_) => [
+                RunKind::Chat { images, .. } if !images.is_empty() => [
+                    "Recibí las imágenes de prueba. La demo no analiza su contenido. ",
+                    "",
+                    &prompt,
+                ],
+                RunKind::Chat { .. } => [
                     "Este es un chat de demostración. ",
                     "Tu mensaje fue: ",
                     &prompt,
@@ -386,9 +411,9 @@ async fn run(
             Ok(output)
         }
         Provider::Codex(client) => {
-            let past = match &kind {
-                RunKind::Chat(history) => history.as_slice(),
-                RunKind::Task(_) | RunKind::Plan(_) => &[],
+            let (past, images) = match &kind {
+                RunKind::Chat { past, images } => (past.as_slice(), images.as_slice()),
+                RunKind::Task(_) | RunKind::Plan(_) => (&[][..], &[][..]),
             };
             let mut used = prompt.len();
             let mut memory = Vec::new();
@@ -409,9 +434,11 @@ async fn run(
                 messages.push(json!({"role":"user","content":user}));
                 messages.push(json!({"role":"assistant","content":assistant}));
             }
-            messages.push(json!({"role":"user","content":prompt}));
+            messages.push(json!({"role":"user","content":if prompt.is_empty() {
+                "Describí la imagen o las imágenes adjuntas."
+            } else { &prompt }}));
             client
-                .complete(&model, &messages, cancellation.clone(), |part| {
+                .complete(&model, &messages, images, cancellation.clone(), |part| {
                     matches!(&kind, RunKind::Plan(_)) || app.db.delta(&id, part).is_ok()
                 })
                 .await
@@ -581,8 +608,14 @@ fn router(app: Arc<App>) -> Router {
         .route("/codex/device", get(link_status).post(start_link))
         .route("/model", post(select_model))
         .route("/sessions", get(sessions).post(create))
-        .route("/sessions/{id}/runs", get(history).post(start_run))
+        .route(
+            "/sessions/{id}/runs",
+            get(history)
+                .post(start_run)
+                .layer(DefaultBodyLimit::max(chat_images::MAX_REQUEST_BYTES)),
+        )
         .route("/runs/{id}", get(get_run))
+        .route("/runs/{id}/images/{slot}", get(chat_images::serve))
         .route("/runs/{id}/profile", get(run_profile))
         .route("/runs/{id}/events", get(events))
         .route("/runs/{id}/cancel", post(cancel))
@@ -600,6 +633,7 @@ fn router(app: Arc<App>) -> Router {
             Html(include_str!("../web/index.html").replace("<body>", r#"<body class="desktop">"#))
         }))
         .route("/desktop.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/desktop.js")) }))
+        .route("/chat-images.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/chat-images.js")) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js")) }))
         .route("/projects.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/projects.js")) }))
         .route("/memory.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/memory.js")) }))
@@ -611,7 +645,7 @@ fn router(app: Arc<App>) -> Router {
         .layer(middleware::from_fn(async |req: Request, next: Next| {
             let mut response = next.run(req).await;
             response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-                "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
             ));
             response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
             response

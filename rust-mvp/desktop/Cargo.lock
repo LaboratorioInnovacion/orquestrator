@@ -2566,7 +2566,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orquestrator-desktop"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "orquestrator-rust",
  "reqwest 0.13.5",
@@ -2584,6 +2584,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "axum",
+ "base64 0.22.1",
  "clap",
  "crossterm 0.29.0",
  "eventsource-stream",

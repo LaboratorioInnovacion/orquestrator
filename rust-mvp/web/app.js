@@ -1,6 +1,7 @@
 import { setupProjects } from './projects.js';
 import { setupSummary } from './summary.js';
 import { setupServers } from './servers.js';
+import { setupImages } from './chat-images.js';
 
 const $ = id => document.getElementById(id);
 const desktop = document.body.classList.contains('desktop');
@@ -18,6 +19,7 @@ let sessionTimer;
 let settingsVersion = 0;
 
 const sessionKey = 'orquestrator.last-chat';
+const images = setupImages(() => token);
 
 function savedSession(id) {
   try {
@@ -93,6 +95,7 @@ function syncButtons() {
   const linking = ['starting', 'waiting'].includes(activeSettings?.link.state);
   $('send').disabled = loading || sending || !!currentRun || linking || !activeSettings?.selected;
   $('cancel').hidden = !currentRun;
+  images.lock(sending);
 }
 
 async function settings() {
@@ -103,10 +106,17 @@ async function settings() {
   activeSettings = view;
   $('provider-label').textContent = view.demo ? 'Demo local' : view.selected ? 'Codex · ' + view.selected : 'Codex';
   $('codex').hidden = view.demo;
+  $('codex-badge').textContent = view.demo ? 'Demo' : view.connected ? 'Vinculado' : 'Sin vincular';
+  const selectedModel = view.models.find(model => model.id === view.selected);
+  const picker = $('composer-model');
+  picker.hidden = view.demo;
+  picker.textContent = selectedModel
+    ? selectedModel.name + (selectedModel.accepts_images ? ' · Imágenes' : ' · Texto')
+    : 'Elegir modelo';
   $('model-form').hidden = !view.models.length;
   const options = [
     new Option('Elegí un modelo', '', !view.selected, !view.selected),
-    ...view.models.map(model => new Option(model.name + ' · ' + model.id, model.id, false, model.id === view.selected))
+    ...view.models.map(model => new Option(model.name + (model.accepts_images ? ' · Imágenes' : ' · Texto'), model.id, false, model.id === view.selected))
   ];
   options[0].disabled = true;
   $('model').replaceChildren(...options);
@@ -190,6 +200,7 @@ async function list({refresh = false, restore = false} = {}) {
     return li;
   }));
   $('sessions').dataset.list = key;
+  filterChats();
   if (refresh) {
     const item = items.find(item => item.id === session);
     if (item && !loading && !sending && !currentRun && activity !== activityKey(item.last_run, item.last_state)) await loadThread(view);
@@ -201,6 +212,33 @@ async function list({refresh = false, restore = false} = {}) {
     syncButtons();
   }
 }
+
+function filterChats() {
+  const query = $('search-chat').value.trim().toLocaleLowerCase();
+  let visible = 0;
+  for (const row of $('sessions').children) {
+    row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
+    if (!row.hidden) visible++;
+  }
+  $('chat-search-empty').hidden = !query || visible > 0;
+}
+$('search-chat').oninput = filterChats;
+$('composer-model').onclick = () => {
+  $('codex').open = true;
+  ($('model-form').hidden ? $('link') : $('model')).focus();
+};
+$('new-chat').onclick = async () => {
+  const owner = token;
+  $('new-chat').disabled = true;
+  try {
+    const item = await api('/sessions', {title:'Nueva conversación'});
+    if (!owner || token !== owner) return;
+    await open(item);
+    await list();
+    if (session === item.id) $('prompt').focus();
+  } catch (error) { if (token === owner) note(error.message); }
+  finally { $('new-chat').disabled = false; }
+};
 
 const activityKey = (run, state) => run ? `${run}:${state}` : '';
 
@@ -217,7 +255,7 @@ function message(role, text) {
 }
 
 function draw(turn) {
-  message('Vos', turn.prompt);
+  images.showSent(message('Vos', turn.prompt).frame, turn.id, turn.image_count);
   const reply = message('Asistente', turn.answer || (turn.state === 'running' ? 'Preparando una respuesta…' : ''));
   if (turn.state !== 'completed' && turn.state !== 'running') {
     const status = document.createElement('small');
@@ -237,6 +275,8 @@ async function open(item) {
   currentRun = undefined;
   sending = false;
   $('prompt').value = '';
+  images.clearDraft();
+  images.clearHistory();
   $('messages').replaceChildren();
   $('session-title').textContent = item.title;
   for (const button of $('sessions').querySelectorAll('button')) {
@@ -254,6 +294,7 @@ async function loadThread(view) {
     const turns = await api('/sessions/' + session + '/runs');
     if (view !== generation) return;
     $('thread').hidden = false;
+    images.clearHistory();
     $('messages').replaceChildren();
     const last = turns.at(-1);
     activity = activityKey(last?.id, last?.state);
@@ -377,7 +418,11 @@ $('logout').onclick = () => {
   $('login').hidden = false;
   $('logout').hidden = true;
   $('provider-label').textContent = '';
+  $('search-chat').value = '';
+  filterChats();
   $('session-title').textContent = 'Elegí una conversación';
+  images.clearDraft();
+  images.clearHistory();
   $('messages').replaceChildren();
   note('');
 };
@@ -417,13 +462,19 @@ $('compose').onsubmit = async event => {
   event.preventDefault();
   if ((!session && !desktop) || $('send').disabled) return;
   const prompt = $('prompt').value.trim();
-  if (!prompt) return;
+  const imageCount = images.count();
+  if (!prompt && !imageCount) return;
+  if (imageCount && !activeSettings?.demo &&
+      !activeSettings?.models.some(model => model.id === activeSettings.selected && model.accepts_images)) {
+    note('Elegí un modelo que acepte imágenes desde el panel de Codex.');
+    return;
+  }
   const view = generation;
   sending = true;
   syncButtons();
   try {
     if (!session && desktop) {
-      const created = await api('/sessions', {title:[...prompt].slice(0,48).join('')});
+      const created = await api('/sessions', {title:[...prompt].slice(0,48).join('') || 'Consulta con imágenes'});
       if (view !== generation) return;
       session = created.id;
       summaries.attach(session);
@@ -433,11 +484,14 @@ $('compose').onsubmit = async event => {
       await list();
       if (view !== generation) return;
     }
-    const response = await api('/sessions/'+session+'/runs', {prompt});
+    const attachments = await images.payload();
+    if (view !== generation) return;
+    const response = await api('/sessions/'+session+'/runs', {prompt, images:attachments});
     if (view !== generation) return;
     event.target.reset();
     note('');
-    message('Vos', prompt);
+    images.clearDraft();
+    images.showSent(message('Vos', prompt).frame, response.run, imageCount);
     watch(response.run, message('Asistente','Preparando una respuesta…').content, view);
   } catch (error) { if (view === generation) note(error.message); }
   finally { if (view === generation) { sending = false; syncButtons(); } }

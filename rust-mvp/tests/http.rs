@@ -850,3 +850,53 @@ async fn memory_is_redacted_indexed_and_scoped_and_profiles_remain_versioned() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn chat_images_are_authenticated_validated_and_persist_with_the_turn() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let chat = daemon
+        .post("/api/sessions", json!({"title":"Capturas"}))
+        .await;
+    let runs = format!("/api/sessions/{}/runs", chat["id"].as_str().unwrap());
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLZkAAAAASUVORK5CYII=";
+    let invalid = daemon
+        .request(
+            &runs,
+            json!({"prompt":"", "images":[
+                {"mime":"image/svg+xml","base64":png}
+            ]}),
+        )
+        .await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    let valid = daemon
+        .post(
+            &runs,
+            json!({"prompt":"", "images":[
+                {"mime":"image/png","base64":png}
+            ]}),
+        )
+        .await;
+    let run = valid["run"].as_str().unwrap();
+    let image = format!("/api/runs/{run}/images/0");
+    let denied = daemon
+        .client
+        .get(format!("{}{image}", daemon.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    drop(daemon);
+    let daemon = Daemon::start(directory.path());
+    let history = daemon.get(&runs).await.json::<Value>().await.unwrap();
+    assert_eq!(history.as_array().unwrap().len(), 1);
+    assert_eq!(history[0]["image_count"], 1);
+    let restored = daemon.get(&image).await;
+    assert_eq!(restored.headers()["content-type"], "image/png");
+    assert_eq!(restored.headers()["cache-control"], "no-store");
+    assert_eq!(
+        restored.bytes().await.unwrap().as_ref(),
+        STANDARD.decode(png).unwrap()
+    );
+}

@@ -108,9 +108,9 @@ function startDesktop() {
   };
 
   const entries = [
-    ['Nueva sesión', 'Ctrl+N', () => { $('show-chat').click(); $('title').focus(); }],
+    ['Nueva sesión', 'Ctrl+N', () => { $('show-chat').click(); $('new-chat').click(); }],
     ['Abrir sesiones', 'Ctrl+O', () => { $('show-chat').click(); $('sessions').querySelector('button')?.focus(); }],
-    ['Cambiar modelo', 'Ctrl+M', () => { $('show-chat').click(); $('codex').open = true; $('model').focus(); }],
+    ['Panel de Codex', 'Ctrl+M', () => { $('show-chat').click(); $('composer-model').click(); }],
     ['Vincular Codex', '', () => { $('show-chat').click(); $('codex').open = true; $('link').click(); }],
     ['Proyectos', '', () => $('show-projects').click()],
     ['Servidores SSH', '', () => $('show-servers').click()],

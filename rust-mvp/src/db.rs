@@ -3,6 +3,7 @@ pub mod memory;
 pub mod projects;
 pub mod servers;
 
+use crate::chat_images::Image;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{path::Path, sync::Mutex};
@@ -33,6 +34,7 @@ pub struct Run {
     pub answer: String,
     pub error: Option<String>,
     pub model: String,
+    pub image_count: u8,
 }
 
 #[derive(Serialize)]
@@ -66,6 +68,13 @@ impl Db {
                 seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), kind TEXT NOT NULL, text TEXT NOT NULL
             ) STRICT;
             CREATE INDEX IF NOT EXISTS run_events ON events(run,seq);
+            CREATE TABLE IF NOT EXISTS chat_images (
+                run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 3),
+                mime TEXT NOT NULL CHECK(mime IN ('image/png','image/jpeg','image/webp')),
+                bytes BLOB NOT NULL,
+                PRIMARY KEY(run,slot)
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
             BEGIN;
             INSERT INTO events(run,kind,text)
@@ -116,7 +125,8 @@ impl Db {
     pub fn history(&self, session: &str) -> Result<Vec<Run>> {
         let conn = self.0.lock().unwrap();
         let mut runs: Vec<Run> = conn.prepare(
-            "SELECT id,session,state,prompt,answer,error,model FROM runs WHERE session=?1 ORDER BY rowid DESC LIMIT 100"
+            "SELECT id,session,state,prompt,answer,error,model,
+                (SELECT COUNT(*) FROM chat_images WHERE run=runs.id) FROM runs WHERE session=?1 ORDER BY rowid DESC LIMIT 100"
         )?.query_map([session], run_row)?.collect::<Result<_>>()?;
         runs.reverse();
         Ok(runs)
@@ -127,18 +137,49 @@ impl Db {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT id,session,state,prompt,answer,error,model FROM runs WHERE id=?1",
+                "SELECT id,session,state,prompt,answer,error,model,
+                (SELECT COUNT(*) FROM chat_images WHERE run=runs.id) FROM runs WHERE id=?1",
                 [id],
                 run_row,
             )
             .optional()
     }
 
-    pub fn start(&self, id: &str, session: &str, prompt: &str, model: &str) -> Result<()> {
+    pub fn start(
+        &self,
+        id: &str,
+        session: &str,
+        prompt: &str,
+        model: &str,
+        images: &[Image],
+    ) -> Result<()> {
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
         record_start(&tx, id, session, prompt, model)?;
+        for (slot, image) in images.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO chat_images(run,slot,mime,bytes) VALUES(?1,?2,?3,?4)",
+                params![id, slot, image.mime, image.bytes],
+            )?;
+        }
         tx.commit()
+    }
+
+    pub fn chat_image(&self, id: &str, slot: u8) -> Result<Option<Image>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT mime,bytes FROM chat_images WHERE run=?1 AND slot=?2",
+                params![id, slot],
+                |row| {
+                    Ok(Image {
+                        mime: row.get(0)?,
+                        bytes: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
     }
 
     pub fn delta(&self, id: &str, text: &str) -> Result<()> {
@@ -218,6 +259,7 @@ fn run_row(row: &rusqlite::Row<'_>) -> Result<Run> {
         answer: row.get(4)?,
         error: row.get(5)?,
         model: row.get(6)?,
+        image_count: row.get(7)?,
     })
 }
 

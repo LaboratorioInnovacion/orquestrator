@@ -8,6 +8,12 @@ Con el daemon en ejecución, abrí su panel en Chrome o Edge y elegí **Instalar
 
 La instalación requiere un contexto seguro, como `http://127.0.0.1:3300` para la ejecución local o HTTPS para un servidor remoto. Esta entrega puede probarse en local. El daemon escucha solo en loopback y el acceso remoto desde el celular queda pendiente.
 
+## Panel de Codex e imágenes
+
+En **Chat**, el panel lateral reúne la conexión de Codex, la selección de modelos, la búsqueda de conversaciones y el botón para iniciar una nueva. Junto al compositor podés abrir el selector del modelo activo. Los modelos marcados **Imágenes** declaran compatibilidad con entrada visual en OpenCode.
+
+Pegá una captura con **Ctrl+V** en el compositor, soltala allí o usá **Adjuntar imagen**. Podés ampliarla o quitarla antes de enviar. Se aceptan PNG, JPEG y WebP, hasta cuatro imágenes de 4 MiB cada una y 8 MiB en total. Las imágenes enviadas se guardan en el historial local y se envían al modelo como archivos en ese turno. Las respuestas posteriores conservan el contexto textual y no vuelven a transmitir automáticamente las imágenes anteriores. La demo permite probar la interfaz y el historial sin enviar datos al proveedor.
+
 ## Windows
 
 Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exitosa del workflow **MVP Rust** en la rama `rust-prototype`. Extraé el ZIP completo.

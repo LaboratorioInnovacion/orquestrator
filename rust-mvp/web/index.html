@@ -101,12 +101,8 @@
       </section>
     </div>
     <div id="workspace" class="workspace" hidden>
-      <aside>
-        <h2>Conversaciones</h2>
-        <form id="create"><label for="title">Nombre</label><div class="new"><input id="title" required maxlength="120"><button>Nuevo chat</button></div></form>
-        <ul id="sessions" aria-label="Conversaciones guardadas"></ul>
-      </aside>
-      <section class="chat">
+      <aside class="chat-sidebar" aria-label="Panel de Codex y conversaciones">
+        <div class="chat-sidebar-title"><strong>Codex</strong><span id="codex-badge"></span></div>
         <details id="codex">
           <summary>Conexión con Codex</summary>
           <div class="actions">
@@ -119,6 +115,19 @@
           <p id="device-status" role="status"></p>
           <form id="model-form" hidden><label for="model">Modelo para el chat</label><div class="actions"><select id="model" required></select><button>Usar modelo</button></div></form>
         </details>
+        <div class="chat-sidebar-actions">
+          <button id="new-chat" type="button">Nueva conversación</button>
+          <input id="search-chat" type="search" aria-label="Buscar conversaciones" placeholder="Buscar conversaciones">
+        </div>
+        <h2>Conversaciones</h2>
+        <details id="named-chat">
+          <summary>Crear con un nombre</summary>
+          <form id="create"><label for="title">Nombre</label><div class="new"><input id="title" required maxlength="120"><button>Nuevo chat</button></div></form>
+        </details>
+        <ul id="sessions" aria-label="Conversaciones guardadas"></ul>
+        <p id="chat-search-empty" hidden>Sin conversaciones que coincidan.</p>
+      </aside>
+      <section class="chat">
         <h1 id="session-title">Elegí una conversación</h1>
         <details id="chat-summary" class="project-memory" hidden>
           <summary>Resumen de la conversación</summary>
@@ -143,9 +152,23 @@
         </details>
         <div id="thread" hidden>
           <div id="messages" role="log" aria-label="Mensajes"></div>
-          <form id="compose"><label for="prompt">Tu mensaje</label><textarea id="prompt" rows="3" maxlength="12000" required></textarea>
-            <div class="actions"><button id="send">Enviar</button><button id="cancel" class="secondary" type="button" hidden>Cancelar ejecución</button></div>
+          <form id="compose">
+            <ul id="image-draft" aria-label="Imágenes para enviar" hidden></ul>
+            <label for="prompt">Tu mensaje</label>
+            <textarea id="prompt" rows="3" maxlength="12000" placeholder="Escribí un mensaje o pegá una captura"></textarea>
+            <p id="image-status" role="status"></p>
+            <div class="compose-tools">
+              <input id="image-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              <button id="image-add" type="button" class="secondary">Adjuntar imagen</button>
+              <button id="composer-model" type="button" class="secondary" hidden></button>
+              <button id="cancel" class="secondary" type="button" hidden>Cancelar</button>
+              <button id="send" type="submit">Enviar</button>
+            </div>
           </form>
+          <dialog id="image-viewer" class="image-viewer" aria-label="Vista ampliada de la imagen">
+            <button id="image-close" type="button" class="secondary">Cerrar</button>
+            <img id="image-expanded" alt="">
+          </dialog>
         </div>
       </section>
     </div>
