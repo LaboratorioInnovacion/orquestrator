@@ -1,3 +1,5 @@
+import {setupWorkspaceAssistant} from './workbench-assistant.js';
+
 const $ = id => document.getElementById(id);
 
 export function setupEditor(api) {
@@ -15,12 +17,19 @@ export function setupEditor(api) {
   let diffView = 0;
   let saving = false;
   let opening = false;
+  let remote = false;
+  const assistant = setupWorkspaceAssistant({
+    context: () => remote && root ? {directory:root, file:current, request, dirty:dirty()} : undefined,
+    openFile: path => void loadFile(path),
+    applied: async path => { if (current?.path === path) await loadFile(path, {reload:true}); },
+  });
 
   const dirty = () => Boolean(current && text.value !== current.text);
   const canLeave = () => !saving && (!dirty() || window.confirm('Hay cambios sin guardar. ¿Querés descartarlos?'));
 
   function sync() {
     const editing = Boolean(current);
+    assistant.sync();
     $('workbench-file-actions').hidden = !editing;
     $('workbench-file-pane').hidden = !editing;
     text.readOnly = opening || (editing && !current.writable);
@@ -119,12 +128,14 @@ export function setupEditor(api) {
   }
 
   let treeRevision = 0;
-  function openRoot(folder, transport = api, label = folder) {
+  function openRoot(folder, transport = api, label = folder, ssh = false) {
     if (!canLeave()) return false;
     view++;
     opening = false;
     const ticket = ++treeRevision;
     root = folder;
+    assistant.reset();
+    remote = ssh;
     request = transport;
     $('workbench-root').textContent = label;
     clearFile();
@@ -196,6 +207,8 @@ export function setupEditor(api) {
       treeRevision++;
       root = undefined;
       request = api;
+      assistant.reset();
+      remote = false;
       saving = false;
       opening = false;
       clearFile();

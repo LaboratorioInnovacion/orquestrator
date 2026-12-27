@@ -244,3 +244,10 @@ summary { cursor:pointer; }
   max-height: 30vh; overflow: auto; padding: 8px; border-radius: 4px; background: #101817;
 }
 #git-commit-directory { overflow-wrap: anywhere; }
+
+#workspace-assistant-results { padding-left: 0; list-style: none; }
+#workspace-assistant-results button, #workspace-assistant-results small {
+  display: block; max-width: 100%; overflow-wrap: anywhere;
+}
+#workspace-assistant-dialog pre { max-height: 24vh; overflow: auto; white-space: pre-wrap; }
+#workspace-assistant-path { overflow-wrap: anywhere; }

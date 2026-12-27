@@ -64,21 +64,38 @@ export function setupWorkbench(api) {
       let queue = Promise.resolve();
       const transport = (route, body, method) => {
         const {directory, path = '', file, view, revision:expected, text} = body;
+        const base = '/sessions/' + encodeURIComponent(session) + '/workspace';
+        const check = () => {
+          if (editorScope !== scope) throw new Error('El proyecto SSH está cerrado.');
+        };
+        if (route === '/workbench/proposals') {
+          check();
+          return api(base + '/proposals', {...body, revision, password});
+        }
+        if (route === '/workbench/discard-proposal') {
+          check();
+          return api(base + '/proposals/' + encodeURIComponent(body.id), undefined, 'DELETE');
+        }
+        if (route === '/workbench/apply-proposal') {
+          check();
+          return api(base + '/proposals/' + encodeURIComponent(body.id) + '/apply', {password});
+        }
         let operation;
-        if (route === '/workbench/files') operation = {kind:'list'};
+        if (route === '/workbench/search') operation = {kind:'search', query:body.query};
+        else if (route === '/workbench/files') operation = {kind:'list'};
         else if (route === '/workbench/git') operation = {kind:'diff', staged:view === 'staged'};
         else if (method === 'PUT') operation = {kind:'save', revision:expected, text};
         else operation = {kind:'open'};
         const result = queue.then(() => {
-          if (editorScope !== scope) throw new Error('El proyecto SSH está cerrado.');
-          return api('/sessions/' + encodeURIComponent(session) + '/workspace', {
+          check();
+          return api(base, {
             revision, password, directory, path:file ?? path, operation,
           });
         });
         queue = result.catch(() => {});
         return result;
       };
-      if (!editor.openRoot(folder, transport, label + ' · ' + folder)) return;
+      if (!editor.openRoot(folder, transport, label + ' · ' + folder, true)) return;
       editorScope = scope;
       closeRemote.hidden = false;
       directoryStatus.hidden = true;

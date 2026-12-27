@@ -239,6 +239,13 @@
         <aside class="workbench-files">
           <h2>Archivos</h2>
           <p id="workbench-root"></p>
+          <form id="workspace-assistant-search" hidden>
+            <label for="workspace-assistant-query">Buscar en el proyecto SSH</label>
+            <input id="workspace-assistant-query" maxlength="120" required placeholder="Texto literal" autocomplete="off">
+            <button type="submit" class="secondary">Buscar archivos</button>
+            <p id="workspace-assistant-search-status" role="status"></p>
+            <ul id="workspace-assistant-results"></ul>
+          </form>
           <ul id="workbench-tree" aria-label="Archivos de la carpeta"></ul>
         </aside>
         <div class="workbench-document">
@@ -251,6 +258,7 @@
             <button id="workbench-file-reload" type="button" class="secondary">Recargar del disco</button>
             <button id="workbench-file-changes" type="button" class="secondary">Diff del archivo</button>
             <button id="workbench-file-staged" type="button" class="secondary">Diff preparado</button>
+            <button id="workspace-assistant-open" type="button" class="secondary" hidden>Proponer cambio con Codex</button>
           </div>
           <p id="workbench-file-status" role="status"></p>
           <div id="workbench-file-pane" hidden>
@@ -259,6 +267,32 @@
           <pre id="workbench-file-diff" aria-label="Cambios de Git del archivo" hidden></pre>
         </div>
       </section>
+      <dialog id="workspace-assistant-dialog" class="patch-dialog" aria-labelledby="workspace-assistant-title">
+        <form id="workspace-assistant-form">
+          <h2 id="workspace-assistant-title">Proponer cambio con Codex</h2>
+          <p id="workspace-assistant-path"></p>
+          <label for="workspace-assistant-instruction">Cambio que querés hacer</label>
+          <textarea id="workspace-assistant-instruction" rows="3" maxlength="2000" required></textarea>
+          <label for="workspace-assistant-context">Búsqueda adicional en el proyecto (opcional)</label>
+          <input id="workspace-assistant-context" maxlength="120" autocomplete="off">
+          <p>Codex recibe el archivo seleccionado y las coincidencias de la búsqueda adicional.</p>
+          <button id="workspace-assistant-generate" type="submit">Generar propuesta</button>
+        </form>
+        <p id="workspace-assistant-status" role="status"></p>
+        <section id="workspace-assistant-review" hidden>
+          <p id="workspace-assistant-summary"></p>
+          <details>
+            <summary>Versión actual</summary>
+            <pre id="workspace-assistant-before"></pre>
+          </details>
+          <details open>
+            <summary>Versión propuesta</summary>
+            <pre id="workspace-assistant-after"></pre>
+          </details>
+          <button id="workspace-assistant-apply" type="button">Aprobar y aplicar al VPS</button>
+        </section>
+        <button id="workspace-assistant-close" type="button" class="secondary">Cerrar</button>
+      </dialog>
       <div id="terminal-tabs" class="actions" aria-label="Terminales abiertas"></div>
       <div id="terminal-screen" aria-label="Pantalla de terminal"></div>
       <div class="actions workbench-controls">

@@ -47,6 +47,20 @@ class WorkspaceTests(unittest.TestCase):
                          {"error": "changed"})
         self.assertEqual(self.file.read_text(), "cambio externo")
 
+    def test_search_and_agent_open_skip_credentials_and_links(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.py").write_text("uno\nmarca de prueba\n")
+        (self.root / ".env").write_text("marca de prueba")
+        (self.root / "server.pem").write_text("marca de prueba")
+        (self.root / "enlace.txt").symlink_to(self.root / "src" / "main.py")
+        report = self.request("search", query="MARCA DE PRUEBA")["data"]
+        self.assertEqual(report["matches"], [
+            {"path": "src/main.py", "line": 2, "text": "marca de prueba"},
+        ])
+        self.assertIn("data", self.request("assistant_open", "src/main.py"))
+        for forbidden in (".env", "server.pem", "enlace.txt", "../escape"):
+            self.assertIn("error", self.request("assistant_open", forbidden))
+
     def test_rejects_traversal_links_binary_and_oversized_files(self):
         (self.root / "enlace").symlink_to(self.file)
         (self.root / "binario").write_bytes(b"\x00\xff")

@@ -57,6 +57,60 @@ def list_entries(parent):
     return {"entries": entries[:MAX_ENTRIES], "truncated": len(entries) > MAX_ENTRIES, "limit": MAX_ENTRIES}
 
 
+def assistant_name(name):
+    name = name.lower()
+    return (
+        safe_name(name)
+        and not name.startswith(".")
+        and name not in {"node_modules", "target", "dist", "vendor", "secrets", "credentials",
+                         "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+        and not name.endswith((".pem", ".key", ".p12", ".pfx", ".kdbx", ".env"))
+        and not name.startswith(("credentials.", "secrets.", "secret.", "env."))
+    )
+
+
+def assistant_search(parent, query):
+    matches = []
+    limit = 1200
+    checked = 0
+    needle = query.casefold()
+
+    def visit(folder, prefix, depth):
+        nonlocal checked
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if checked >= limit or len(matches) >= 20:
+                    return True
+                checked += 1
+                if not assistant_name(entry.name):
+                    continue
+                if len(prefix) + len(entry.name) > 1000:
+                    continue
+                path = prefix + entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False) and depth < 8:
+                        fd = os.open(entry.name, DIR_FLAGS, dir_fd=folder)
+                        try:
+                            if visit(fd, path + "/", depth + 1):
+                                return True
+                        finally:
+                            os.close(fd)
+                    elif entry.is_file(follow_symlinks=False):
+                        data, info = read_file(folder, entry.name)
+                        text = describe(data, info)["text"]
+                        for number, line in enumerate(text.splitlines(), 1):
+                            if needle in line.casefold():
+                                matches.append({"path": path, "line": number, "text": line[:240]})
+                                if len(matches) >= 20:
+                                    return True
+                except (OSError, WorkspaceError):
+                    continue
+        return False
+
+    truncated = visit(parent, "", 0)
+    return {"matches": matches, "truncated": truncated}
+
+
 def read_file(parent, name):
     fd = os.open(name, FILE_FLAGS, dir_fd=parent)
     with os.fdopen(fd, "rb") as file:
@@ -154,10 +208,14 @@ def execute(request):
         raise WorkspaceError("path")
     operation = request["operation"]
     kind = operation["kind"]
-    parent = descend(root_parts + (parts if kind == "list" else parts[:-1]))
+    if kind in ("assistant_open", "search") and not all(map(assistant_name, root_parts + parts)):
+        raise WorkspaceError("assistant_path")
+    parent = descend(root_parts + (parts if kind in ("list", "search") else parts[:-1]))
     try:
         if kind == "list":
             return list_entries(parent)
+        if kind == "search":
+            return assistant_search(parent, operation["query"])
         if kind == "diff":
             # Verify that the selected path is a regular file without following links.
             if not stat.S_ISREG(os.stat(parts[-1], dir_fd=parent, follow_symlinks=False).st_mode):
@@ -168,7 +226,7 @@ def execute(request):
             finally:
                 os.close(root)
         data, info = read_file(parent, parts[-1])
-        if kind == "open":
+        if kind in ("open", "assistant_open"):
             result = describe(data, info)
             result["writable"] = result["writable"] and os.access(".", os.W_OK, dir_fd=parent)
             return result

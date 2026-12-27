@@ -66,7 +66,7 @@ La primera entrega integra una terminal humana local con directorio seleccionabl
 | Entrega | Recorrido que debe poder probarse |
 | --- | --- |
 | Proyecto local y SSH | Abrir archivos, editarlos y revisar diffs. La preparación y confirmación de commits desde el panel está disponible para Git local. |
-| Herramientas del agente | Asociar una carpeta al chat, buscar y leer archivos dentro de esa carpeta, proponer un parche y revisarlo antes de aplicarlo. Registrar quién aprobó el cambio y qué se aplicó. |
+| Herramientas del agente | En el editor SSH vinculado al chat, buscar texto y pedir a Codex un cambio sobre el archivo seleccionado. La revisión compara el contenido anterior y el propuesto, y exige aprobación y una revisión vigente. Las propuestas viven en memoria y caducan tras 15 minutos. Quedan pendientes las propuestas de varios archivos y el registro persistente de aprobaciones. |
 | Ejecución y Git | Ejecutar compilaciones o pruebas con límites, salida en vivo y cancelación. Revisar el índice, hacer commits por SSH y confirmar el push por separado. |
 | Contexto y extensiones | Cargar instrucciones y skills versionadas del proyecto, habilitar herramientas MCP por perfil y guardar resúmenes para retomar sesiones largas. |
 | Delegación y automatización | Delegar tareas acotadas con su propio contexto, revisar sus resultados y programar ejecuciones con avisos por texto y voz. |

@@ -20,6 +20,8 @@ En un chat vinculado a un VPS, pulsá **Abrir terminal SSH** y confirmá la dire
 
 En un chat vinculado, **Abrir proyecto SSH** abre una carpeta absoluta de ese VPS en el editor de **Desarrollo**. Podés navegar carpetas, editar archivos UTF-8 de hasta 64 KiB y consultar sus diffs de Git. El VPS necesita Linux, Python 3 en `/usr/bin/python3` y Git para los diffs. El editor rechaza enlaces y avisa si el archivo cambió antes de guardar. La contraseña opcional se mantiene en memoria mientras ese editor remoto está abierto. Cerralo con **Cerrar proyecto SSH** al terminar. Para preparar archivos o hacer commits en el VPS, usá su terminal SSH.
 
+En un proyecto SSH podés **Buscar archivos** por texto literal y abrir una coincidencia. Para pedir una edición, abrí un archivo guardado, elegí **Proponer cambio con Codex** y describí qué querés cambiar. La búsqueda adicional es opcional y envía a Codex los extractos que coinciden. La lectura del asistente omite archivos ocultos, enlaces y nombres habituales de credenciales. Compará el contenido actual con el propuesto y elegí **Aprobar y aplicar al VPS**. La propuesta caduca a los 15 minutos y el guardado verifica que el archivo siga en la versión revisada. Este flujo cubre un archivo editable de hasta 12 KiB por propuesta.
+
 Las pestañas se mantienen mientras el motor y el proceso sigan abiertos. El búfer de salida es limitado y se conserva en memoria. Cerrá cada terminal cuando termines. Un reinicio del motor o una caída de la conexión SSH puede terminar sus procesos de terminal.
 
 El terminal gráfico usa xterm.js 6.0.0 y su complemento de ajuste de tamaño 0.11.0. Sus licencias MIT se incluyen en el paquete.
