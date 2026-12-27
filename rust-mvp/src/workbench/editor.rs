@@ -62,7 +62,7 @@ pub fn routes() -> Router<Arc<App>> {
         .layer(DefaultBodyLimit::max(FILE_LIMIT * 6 + 8192))
 }
 
-fn safe_component(name: &str) -> bool {
+pub(super) fn safe_component(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."

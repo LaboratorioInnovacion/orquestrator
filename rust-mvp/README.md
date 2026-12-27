@@ -14,6 +14,8 @@ En modo normal, abrí **Desarrollo** y elegí **Abrir terminal local**. Si indic
 
 En **Desarrollo**, indicá la ruta absoluta de un proyecto y pulsá **Abrir carpeta** para navegar por sus archivos locales. Podés editar archivos de texto UTF-8 de hasta 512 KiB y guardar con **Guardar archivo** o **Ctrl+S**. Si se detecta un cambio externo al guardar, el editor conserva tu borrador y te avisa. **Diff del archivo** compara el archivo en disco con el índice de Git. **Diff preparado** muestra los cambios que ya preparaste para el commit.
 
+En **Git local → Preparar archivos**, elegí qué archivos incluir o quitar del índice. En **Revisar commit**, comprobá el diff de todo el índice y escribí el mensaje antes de confirmar. El commit usa la identidad, firma y hooks configurados en Git. Los commits se quedan en el repositorio local hasta que hagas un push por separado. Usá la carpeta raíz del repositorio para estas acciones.
+
 En un chat vinculado a un VPS, pulsá **Abrir terminal SSH** y confirmá la dirección. Se usan OpenSSH y la clave de host guardada. Podés usar una contraseña puntual en conexiones directas y una clave SSH para conexiones directas o por bastión. La terminal permite usar Git y el editor que tengas instalado en el VPS. Tus pulsaciones y su salida quedan en el panel de terminal. El modelo no recibe la transcripción ni el control de ese panel. **Clonar repositorio** y **Buscar parches** siguen disponibles como acciones separadas del chat.
 
 Las pestañas se mantienen mientras el motor y el proceso sigan abiertos. El búfer de salida es limitado y se conserva en memoria. Cerrá cada terminal cuando termines. Un reinicio del motor o una caída de la conexión SSH puede terminar sus procesos de terminal.

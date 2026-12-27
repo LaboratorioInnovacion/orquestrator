@@ -235,3 +235,12 @@ summary { cursor:pointer; }
   .workbench-editor { grid-template-columns:minmax(0,1fr); }
   #workbench-tree { max-height:200px; }
 }
+
+#git-action-files { padding-inline-start: 20px; }
+#git-action-files li { margin-block: 6px; overflow-wrap: anywhere; }
+#git-action-files button { margin: 4px 0 4px 8px; }
+#git-commit-dialog { width: min(760px, calc(100% - 36px)); }
+#git-commit-summary, #git-commit-diff {
+  max-height: 30vh; overflow: auto; padding: 8px; border-radius: 4px; background: #101817;
+}
+#git-commit-directory { overflow-wrap: anywhere; }

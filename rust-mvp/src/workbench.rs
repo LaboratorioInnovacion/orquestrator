@@ -1,4 +1,5 @@
 mod editor;
+mod git_actions;
 
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 use axum::{
@@ -150,6 +151,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/terminals/{id}/input", post(write))
         .route("/terminals/{id}/resize", post(resize))
         .route("/workbench/git", post(git))
+        .merge(git_actions::routes())
         .layer(DefaultBodyLimit::max(16384))
         .merge(editor::routes())
 }
@@ -451,6 +453,23 @@ async fn git(State(app): State<Arc<App>>, Json(input): Json<GitRequest>) -> Api<
             "--",
         ],
     };
+    let mut process = git_command(&path);
+    process.args(args);
+    if let Some(file) = input.file.as_deref() {
+        if matches!(input.view, GitView::Status) {
+            process.arg("--");
+        }
+        process.arg(file);
+    }
+    let (buffer, truncated) = git_output(process).await?;
+    Ok(Json(json!({
+        "directory": path.to_string_lossy(),
+        "text": String::from_utf8_lossy(&buffer),
+        "truncated": truncated
+    })))
+}
+
+fn git_command(path: &std::path::Path) -> Command {
     let mut process = Command::new("git");
     process
         .args([
@@ -460,15 +479,17 @@ async fn git(State(app): State<Arc<App>>, Json(input): Json<GitRequest>) -> Api<
             "-c",
             "core.fsmonitor=false",
         ])
+        .env("GIT_TERMINAL_PROMPT", "0")
         .arg("-C")
-        .arg(&path)
-        .args(args);
-    if let Some(file) = input.file.as_deref() {
-        if matches!(input.view, GitView::Status) {
-            process.arg("--");
-        }
-        process.arg(file);
-    }
+        .arg(path);
+    process
+}
+
+async fn git_output(process: Command) -> Api<(Vec<u8>, bool)> {
+    run_git(process, "Git no pudo abrir ese repositorio local. Revisá la carpeta y sus permisos.").await
+}
+
+async fn run_git(mut process: Command, error_message: &str) -> Api<(Vec<u8>, bool)> {
     process
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -498,13 +519,9 @@ async fn git(State(app): State<Arc<App>>, Json(input): Json<GitRequest>) -> Api<
     .map_err(|_| unavailable("Git tardó demasiado en responder."))?
     .map_err(|_| unavailable("No se pudo completar la consulta de Git."))?;
     if result.is_some_and(|status| !status.success()) {
-        return Err(bad(
-            "Git no pudo abrir ese repositorio local. Revisá la carpeta y sus permisos.",
-        ));
+        return Err(bad(error_message));
     }
     let truncated = result.is_none();
     buffer.truncate(128 * 1024);
-    Ok(Json(
-        json!({"directory":path.to_string_lossy(),"text":String::from_utf8_lossy(&buffer),"truncated":truncated}),
-    ))
+    Ok((buffer, truncated))
 }

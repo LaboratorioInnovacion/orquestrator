@@ -1,3 +1,4 @@
+import {setupGitActions} from './workbench-git.js';
 import {setupEditor} from './workbench-editor.js';
 
 const $ = id => document.getElementById(id);
@@ -20,6 +21,7 @@ export function setupWorkbench(api) {
   let openVersion = 0;
   let tabVersion = 0;
   let gitVersion = 0;
+  const gitActions = setupGitActions(api, directory, () => git('status'));
   let sshTarget;
   let openingSsh = false;
 
@@ -278,6 +280,7 @@ export function setupWorkbench(api) {
     entries.clear();
     status.textContent = '';
     editor.reset();
+    gitActions.reset();
     directory.value = '';
     $('workbench-git-status').textContent = '';
     $('workbench-git-output').textContent = '';

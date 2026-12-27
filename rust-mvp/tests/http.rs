@@ -1431,3 +1431,46 @@ async fn project_editor_saves_utf8_shows_a_literal_file_diff_and_rejects_stale_e
         );
     }
 }
+
+#[tokio::test]
+async fn git_commit_only_includes_reviewed_index_and_requires_fresh_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git").arg("-C").arg(&root).args(arguments).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.name", "Orquestrator Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("a [1].txt"), "revisado\n").unwrap();
+    std::fs::write(root.join("b.txt"), "aparte\n").unwrap();
+    let daemon = Daemon::start_mode(&temp.path().join("daemon"), None, false);
+    let directory = json!({ "directory": root });
+    let files = daemon.post("/api/workbench/git/changes", directory.clone()).await;
+    assert_eq!(files.as_array().unwrap().len(), 2);
+    daemon.post("/api/workbench/git/index", json!({
+        "directory": root, "path": "a [1].txt", "action": "stage"
+    })).await;
+    let initial = daemon.post("/api/workbench/git/review", directory.clone()).await;
+    assert!(initial["diff"].as_str().unwrap().contains("+revisado"));
+    daemon.post("/api/workbench/git/index", json!({
+        "directory": root, "path": "b.txt", "action": "stage"
+    })).await;
+    let stale = daemon.request("/api/workbench/git/commit", json!({
+        "directory": root, "revision": initial["revision"], "message": "Guardar primer archivo"
+    })).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    daemon.post("/api/workbench/git/index", json!({
+        "directory": root, "path": "b.txt", "action": "unstage"
+    })).await;
+    let review = daemon.post("/api/workbench/git/review", directory).await;
+    daemon.post("/api/workbench/git/commit", json!({
+        "directory": root, "revision": review["revision"], "message": "Guardar primer archivo"
+    })).await;
+    assert_eq!(git(&["ls-tree", "--name-only", "HEAD"]).trim(), "a [1].txt");
+    assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "aparte\n");
+}

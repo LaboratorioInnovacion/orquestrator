@@ -641,6 +641,7 @@ fn router(app: Arc<App>) -> Router {
             Html(include_str!("../web/index.html").replace("<body>", r#"<body class="desktop">"#))
         }))
         .route("/workbench-editor.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench-editor.js")) }))
+        .route("/workbench-git.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench-git.js")) }))
         .route("/workbench.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench.js")) }))
         .route("/vendor/xterm/xterm.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/vendor/xterm/xterm.js")) }))
         .route("/vendor/xterm/addon-fit.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/vendor/xterm/addon-fit.js")) }))
