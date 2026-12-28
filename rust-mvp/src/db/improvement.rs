@@ -120,7 +120,7 @@ impl Db {
         &self,
         id: &str,
         task: &str,
-        preview: Option<(&str, &str, bool)>,
+        preview: Option<(&str, &str, Option<&str>)>,
     ) -> Result<()> {
         let mut connection = self.0.lock().unwrap();
         let tx = connection.transaction()?;
@@ -128,15 +128,19 @@ impl Db {
             "INSERT INTO improvement_checks(id,task,state) VALUES(?1,?2,'running')",
             params![id, task],
         )?;
-        if let Some((proposal, base_commit, agent)) = preview {
+        if let Some((proposal, base_commit, checkpoint)) = preview {
             tx.execute(
                 "INSERT INTO improvement_preview_checks(check_id,proposal,base_commit) VALUES(?1,?2,?3)",
                 params![id, proposal, base_commit],
             )?;
-            if agent {
+            if let Some(checkpoint) = checkpoint {
                 tx.execute(
                     "INSERT INTO improvement_agent_checks(check_id) VALUES(?1)",
                     [id],
+                )?;
+                tx.execute(
+                    "INSERT INTO improvement_agent_progress(proposal,checkpoint) VALUES(?1,?2)",
+                    params![proposal, checkpoint],
                 )?;
             }
         }
@@ -179,25 +183,47 @@ pub struct ImprovementProposal {
     pub error: Option<String>,
     pub created_at: String,
     pub reviewed_at: Option<String>,
+    pub resumable: bool,
 }
 
 impl Db {
     pub fn latest_improvement_proposal(&self, task: &str) -> Result<Option<ImprovementProposal>> {
-        self.0.lock().unwrap().query_row(
-            "SELECT id,state,summary,changes,error,created_at,reviewed_at FROM improvement_proposals
-             WHERE task=?1 ORDER BY rowid DESC LIMIT 1",
-            [task],
-            |row| {
-                let changes: Option<String> = row.get(3)?;
-                let changes = changes.as_deref().map(serde_json::from_str).transpose().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-                })?.unwrap_or_default();
-                Ok(ImprovementProposal {
-                    id: row.get(0)?, state: row.get(1)?, summary: row.get(2)?, changes,
-                    error: row.get(4)?, created_at: row.get(5)?, reviewed_at: row.get(6)?,
-                })
-            },
-        ).optional()
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id,state,summary,changes,error,created_at,reviewed_at,
+                state='interrupted' AND EXISTS(SELECT 1 FROM improvement_agent_progress
+                                              WHERE proposal=improvement_proposals.id)
+             FROM improvement_proposals WHERE task=?1 ORDER BY rowid DESC LIMIT 1",
+                [task],
+                |row| {
+                    let changes: Option<String> = row.get(3)?;
+                    let changes = changes
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()
+                        .map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                3,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?
+                        .unwrap_or_default();
+                    Ok(ImprovementProposal {
+                        id: row.get(0)?,
+                        state: row.get(1)?,
+                        summary: row.get(2)?,
+                        changes,
+                        error: row.get(4)?,
+                        created_at: row.get(5)?,
+                        reviewed_at: row.get(6)?,
+                        resumable: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
     }
 
     pub fn improvement_agent_base(&self, proposal: &str) -> Result<Option<String>> {
@@ -220,7 +246,8 @@ impl Db {
             .execute(
                 "INSERT INTO improvement_proposals(id,task,state) SELECT ?2,?1,'generating'
              WHERE NOT EXISTS (SELECT 1 FROM improvement_proposals
-                               WHERE task=?1 AND state IN ('generating','pending','applying'))",
+                               WHERE task=?1 AND (state IN ('generating','pending','applying') OR
+                                 EXISTS(SELECT 1 FROM improvement_agent_progress WHERE proposal=improvement_proposals.id)))",
                 params![task, id],
             )
             .map(|changed| changed == 1)
@@ -231,18 +258,7 @@ impl Db {
         id: &str,
         result: std::result::Result<(&str, &[ImprovementChange]), &str>,
     ) -> Result<()> {
-        let (state, summary, changes, error) = match result {
-            Ok((summary, changes)) => (
-                "pending",
-                Some(summary),
-                Some(
-                    serde_json::to_string(changes)
-                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                ),
-                None,
-            ),
-            Err(error) => ("failed", None, None, Some(error)),
-        };
+        let (state, summary, changes, error) = proposal_result(result)?;
         self.0.lock().unwrap().execute(
             "UPDATE improvement_proposals SET state=?2,summary=?3,changes=?4,error=?5
              WHERE id=?1 AND state='generating'",
@@ -270,5 +286,150 @@ impl Db {
             params![id, state, error],
         )?;
         Ok(())
+    }
+}
+
+type ProposalResult<'a> = std::result::Result<(&'a str, &'a [ImprovementChange]), &'a str>;
+type ProposalFields<'a> = (
+    &'static str,
+    Option<&'a str>,
+    Option<String>,
+    Option<&'a str>,
+);
+
+fn proposal_result(result: ProposalResult<'_>) -> Result<ProposalFields<'_>> {
+    match result {
+        Ok((summary, changes)) => Ok((
+            "pending",
+            Some(summary),
+            Some(
+                serde_json::to_string(changes)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+            ),
+            None,
+        )),
+        Err(error) => Ok(("failed", None, None, Some(error))),
+    }
+}
+
+pub struct SavedImprovement {
+    pub check: String,
+    pub revision: String,
+    pub checkpoint: String,
+}
+
+impl Db {
+    pub fn saved_improvement(
+        &self,
+        task: &str,
+        proposal: &str,
+    ) -> Result<Option<SavedImprovement>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT c.id,p.base_commit,g.checkpoint
+             FROM improvement_agent_progress g
+             JOIN improvement_proposals d ON d.id=g.proposal
+             JOIN improvement_preview_checks p ON p.proposal=d.id
+             JOIN improvement_agent_checks a ON a.check_id=p.check_id
+             JOIN improvement_checks c ON c.id=a.check_id
+             WHERE d.task=?1 AND d.id=?2 AND d.state='interrupted' AND c.state='interrupted'",
+                params![task, proposal],
+                |row| {
+                    Ok(SavedImprovement {
+                        check: row.get(0)?,
+                        revision: row.get(1)?,
+                        checkpoint: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub fn resume_improvement(&self, check: &str, proposal: &str) -> Result<bool> {
+        let mut connection = self.0.lock().unwrap();
+        let tx = connection.transaction()?;
+        if tx.execute(
+            "UPDATE improvement_proposals SET state='generating',error=NULL
+             WHERE id=?1 AND state='interrupted' AND EXISTS(
+                SELECT 1 FROM improvement_agent_progress WHERE proposal=?1)",
+            [proposal],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        if tx.execute(
+            "UPDATE improvement_checks SET state='running',finished_at=NULL,
+                output=CAST(output||?2 AS BLOB) WHERE id=?1 AND state='interrupted'",
+            params![
+                check,
+                "\nAgente local · reanudando desde el último paso guardado.\n"
+            ],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn discard_saved_improvement(&self, task: &str, proposal: &str) -> Result<bool> {
+        let mut connection = self.0.lock().unwrap();
+        let tx = connection.transaction()?;
+        if tx.execute(
+            "UPDATE improvement_proposals SET state='discarded',error=NULL,reviewed_at=CURRENT_TIMESTAMP
+             WHERE task=?1 AND id=?2 AND state='interrupted' AND EXISTS(
+                SELECT 1 FROM improvement_agent_progress WHERE proposal=?2)",
+            params![task, proposal],
+        )? == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM improvement_agent_progress WHERE proposal=?1",
+            [proposal],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn save_improvement_checkpoint(&self, proposal: &str, checkpoint: &str) -> Result<()> {
+        self.0.lock().unwrap().execute(
+            "UPDATE improvement_agent_progress SET checkpoint=?2 WHERE proposal=?1",
+            params![proposal, checkpoint],
+        )?;
+        Ok(())
+    }
+
+    pub fn finish_improvement_agent(
+        &self,
+        check: &str,
+        proposal: &str,
+        check_state: &str,
+        result: ProposalResult<'_>,
+    ) -> Result<()> {
+        let (mut state, summary, changes, error) = proposal_result(result)?;
+        if check_state == "interrupted" {
+            state = "interrupted";
+        }
+        let mut connection = self.0.lock().unwrap();
+        let tx = connection.transaction()?;
+        tx.execute(
+            "UPDATE improvement_proposals SET state=?2,summary=?3,changes=?4,error=?5
+             WHERE id=?1 AND state='generating'",
+            params![proposal, state, summary, changes, error],
+        )?;
+        tx.execute(
+            "UPDATE improvement_checks SET state=?2,finished_at=CURRENT_TIMESTAMP
+             WHERE id=?1 AND state='running'",
+            params![check, check_state],
+        )?;
+        if check_state != "interrupted" {
+            tx.execute(
+                "DELETE FROM improvement_agent_progress WHERE proposal=?1",
+                [proposal],
+            )?;
+        }
+        tx.commit()
     }
 }

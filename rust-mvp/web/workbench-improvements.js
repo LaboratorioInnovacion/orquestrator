@@ -17,6 +17,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   const cancel = $('improvement-cancel');
   const agent = $('improvement-agent');
   const consent = $('improvement-agent-consent');
+  const discardProgress = $('improvement-discard-progress');
   const proposalForm = $('improvement-proposal-form');
   const fileInput = $('improvement-proposal-files');
   const newFilesInput = $('improvement-new-files');
@@ -44,13 +45,17 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   function sync() {
     $('improvement-create').disabled = pending;
     list.disabled = pending;
-    test.disabled = pending || selectedCheck?.state === 'running';
+    const resumable = proposal?.resumable;
+    test.disabled = pending || resumable || selectedCheck?.state === 'running';
     cancel.disabled = pending;
     cancel.textContent = selectedCheck?.agent ? 'Detener agente' : 'Cancelar pruebas';
     const reviewing = proposal?.state === 'pending';
-    $('improvement-propose').disabled = pending || reviewing || proposalBusy();
+    $('improvement-propose').disabled = pending || reviewing || resumable || proposalBusy();
     consent.disabled = pending || reviewing || proposalBusy() || selectedCheck?.state === 'running';
     agent.disabled = consent.disabled || !consent.checked;
+    agent.textContent = resumable ? 'Reanudar agente' : 'Ejecutar agente local';
+    discardProgress.hidden = !resumable;
+    discardProgress.disabled = pending;
     suggest.disabled = $('improvement-propose').disabled;
     useSuggestions.disabled = suggest.disabled;
     useSuggestions.hidden = suggestionPaths.length === 0;
@@ -77,7 +82,9 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
       failed: 'La propuesta falló.',
       interrupted: 'La propuesta se interrumpió.',
     };
-    $('improvement-proposal-state').textContent = next?.error || labels[next?.state] || '';
+    $('improvement-proposal-state').textContent = next?.resumable
+      ? 'El agente se interrumpió. Podés retomar el progreso guardado.'
+      : next?.error || labels[next?.state] || '';
     $('improvement-proposal-summary').textContent = next?.summary || '';
     preview.hidden = next?.state !== 'pending' && next?.state !== 'applied';
     $('improvement-approve').hidden = next?.state !== 'pending';
@@ -223,7 +230,16 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   });
   consent.onchange = sync;
   agent.onclick = () => void action(async ticket => {
-    await api(taskURL() + '/agent', {allow_cargo: consent.checked});
+    const resume = proposal?.resumable;
+    await api(taskURL() + (resume ? '/agent/resume' : '/agent'), {
+      allow_cargo: consent.checked,
+      ...(resume ? {proposal: proposal.id} : {}),
+    });
+    consent.checked = false;
+    await refresh(ticket);
+  });
+  discardProgress.onclick = () => void action(async ticket => {
+    await api(taskURL() + '/agent/discard', {proposal: proposal.id});
     consent.checked = false;
     await refresh(ticket);
   });

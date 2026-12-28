@@ -58,3 +58,8 @@ CREATE TABLE IF NOT EXISTS improvement_chats (
     session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS improvement_chats_by_session ON improvement_chats(session);
+
+CREATE TABLE IF NOT EXISTS improvement_agent_progress (
+    proposal TEXT PRIMARY KEY REFERENCES improvement_proposals(id) ON DELETE CASCADE,
+    checkpoint TEXT NOT NULL
+) STRICT;

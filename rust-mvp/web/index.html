@@ -270,7 +270,10 @@
           <fieldset id="improvement-agent-controls">
             <legend>Agente local</legend>
             <label><input type="checkbox" id="improvement-agent-consent"> Autorizo a Codex a leer el proyecto y a Orquestrator a probar sus cambios con Cargo en una copia temporal.</label>
-            <button type="button" id="improvement-agent" disabled>Ejecutar agente local</button>
+            <div class="actions">
+              <button type="button" id="improvement-agent" disabled>Ejecutar agente local</button>
+              <button type="button" id="improvement-discard-progress" class="secondary" hidden>Descartar progreso guardado</button>
+            </div>
           </fieldset>
           <form id="improvement-proposal-form">
             <div class="actions">

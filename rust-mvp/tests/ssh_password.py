@@ -3,6 +3,7 @@ import argparse
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import secrets
 import shutil
 import socketserver
@@ -138,7 +139,10 @@ class ModelFixture(BaseHTTPRequestHandler):
             prompt = json.loads(history[0]["content"])
             self.server.prompts.append(prompt)
             if "protocol" in prompt:
-                reply = agent_reply(history, prompt)
+                if prompt["objective"].startswith("Reinicio"):
+                    reply = resumed_agent_reply(self.server, history, prompt["objective"])
+                else:
+                    reply = agent_reply(history, prompt)
             elif "files" in prompt:
                 reply = {"summary": "Mejora y prueba", "changes": [
                     {"path": file["path"], "text": (file["text"] or "").rstrip("\n") + "\npropuesta\n"}
@@ -431,6 +435,135 @@ def check_local_agent(call, project):
     assert cancelled["proposal"]["state"] == "failed", cancelled
 
 
+def resumed_agent_reply(provider, history, objective):
+    source = "rust-mvp/src/lib.rs"
+    step = (len(history) - 1) // 2
+    provider.restart_turns.append((objective, step))
+    if step == 0:
+        return {"action": "read", "path": source}
+    if step == 1:
+        return {"action": "edit", "path": source,
+                "text": "pub fn sum_values(a: i32, b: i32) -> i32 { a + b }\n"}
+    if objective == "Reinicio forzado":
+        time.sleep(3)
+        return {"action": "blocked", "reason": "Fixture"}
+    if step == 2:
+        marker = json.dumps(str(provider.cargo_marker), ensure_ascii=False)
+        return {"action": "edit", "path": "rust-mvp/tests/resumed.rs", "text":
+                "#[test] fn resumed() {\n"
+                f"  let marker = {marker};\n"
+                "  if std::fs::OpenOptions::new().write(true).create_new(true).open(marker).is_ok() {\n"
+                "      std::thread::sleep(std::time::Duration::from_secs(90));\n"
+                "  }\n"
+                "  assert_eq!(orq_preview::sum_values(4, 3), 7);\n"
+                "}\n"}
+    if step == 3:
+        return {"action": "test"}
+    result = json.loads(history[-1]["content"])["action_result"]
+    assert step == 4 and result["status"] == "passed" and "test resumed ... ok" in result["output"]
+    return {"action": "finish", "summary": "El cambio pasó tras reanudar Cargo."}
+
+
+def check_agent_restart(executable, root, project, provider):
+    directory = root / "resume-data"
+    provider.cargo_marker = root / "cargo-running"
+    provider.restart_turns = []
+    nonce = "resume-test-" + secrets.token_urlsafe(24)
+    daemon = None
+
+    def start():
+        nonlocal daemon, base, token
+        daemon = subprocess.Popen(
+            [str(executable), "--no-browser", "--port", "0", "--data", str(directory),
+             "--opencode-url", "http://127.0.0.1:" + str(provider.server_address[1])],
+            env={**os.environ, "ORQUESTOR_PARENT_TOKEN": nonce},
+            stdout=subprocess.PIPE, text=True, encoding="utf-8",
+        )
+        base = daemon.stdout.readline().strip().removeprefix("Panel: ")
+        token = daemon.stdout.readline().strip().removeprefix("Token del panel: ")
+        assert base.startswith("http://127.0.0.1:") and token
+
+    def call(path, payload=None):
+        request = urllib.request.Request(
+            base + "/api" + path,
+            data=None if payload is None else json.dumps(payload).encode(),
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response)
+
+    def rejects(path, payload, code):
+        try:
+            call(path, payload)
+        except HTTPError as error:
+            assert error.code == code, (path, error.code, code)
+        else:
+            raise AssertionError((path, code))
+
+    def wait_for(predicate):
+        for _ in range(600):
+            result = predicate()
+            if result:
+                return result
+            time.sleep(0.1)
+        raise AssertionError("agent did not reach the expected restart state")
+
+    def task(objective):
+        entry = call("/workbench/improvements", {"repository": str(project),
+                     "objective": objective, "acceptance": "La suma y su prueba pasan."})
+        path = "/workbench/improvements/" + entry["id"]
+        run = call(path + "/agent", {"allow_cargo": True})
+        return Path(entry["directory"]), path, run
+
+    base = token = None
+    try:
+        start()
+        call("/model", {"model": "fixture"})
+        copy, path, run = task("Reinicio durante Cargo")
+        wait_for(provider.cargo_marker.is_file)
+        call("/local/shutdown", {"nonce": nonce})
+        assert daemon.wait(timeout=28) == 0
+        start()
+        interrupted = call(path)
+        assert interrupted["proposal"]["resumable"] and interrupted["check"]["state"] == "interrupted"
+        request = {"proposal": run["id"], "allow_cargo": True}
+        rejects(path + "/agent/resume", {**request, "allow_cargo": False}, 400)
+        rejects(path + "/agent", {"allow_cargo": True}, 409)
+        assert call(path + "/agent/resume", request) == run
+
+        def finished():
+            view = call(path)
+            return view if view["check"]["state"] != "running" else None
+
+        resumed = wait_for(finished)
+        assert resumed["check"]["state"] == "passed" and resumed["proposal"]["state"] == "pending", resumed
+        assert resumed["check"]["output"].count("Cargo test · intento 1") == 2
+        assert [step for name, step in provider.restart_turns if name == "Reinicio durante Cargo"] == list(range(5))
+        assert not (copy / "rust-mvp/tests/resumed.rs").exists()
+        call(path + "/review", {"proposal": run["id"], "approve": True})
+        assert (copy / "rust-mvp/tests/resumed.rs").is_file()
+
+        copy, path, run = task("Reinicio forzado")
+        wait_for(lambda: ("Reinicio forzado", 2) in provider.restart_turns)
+        daemon.kill()
+        daemon.wait(timeout=10)
+        start()
+        assert call(path)["proposal"]["resumable"]
+        assert not call(path)["proposal"]["changes"]
+        subprocess.run(["git", "-C", str(copy), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+                        "commit", "--allow-empty", "-qm", "Otro commit"], check=True)
+        rejects(path + "/agent/resume", {"proposal": run["id"], "allow_cargo": True}, 409)
+        assert call(path)["proposal"]["resumable"]
+        call(path + "/agent/discard", {"proposal": run["id"]})
+        discarded = call(path)["proposal"]
+        assert discarded["state"] == "discarded" and not discarded["resumable"]
+    finally:
+        if daemon is not None and daemon.poll() is None:
+            daemon.kill()
+            daemon.wait(timeout=10)
+
+
 def check(executable):
     with Fixture(("127.0.0.1", 0), SshHandler) as ssh, tempfile.TemporaryDirectory(
         prefix="Orquestrator SSH "
@@ -506,6 +639,7 @@ def check(executable):
                     assert len(ssh.auth_attempts) == attempts, "sent password to unverified host"
                 finally:
                     daemon.terminate()
+            check_agent_restart(copied, root, ssh.project, provider)
         finally:
             ssh.shutdown()
             provider.shutdown()
@@ -519,3 +653,4 @@ if __name__ == "__main__":
     parser.add_argument("daemon", type=Path)
     check(parser.parse_args().daemon.resolve())
     print("OpenSSH: password accepted, denial classified, unverified host blocked, no persistence.")
+    print("Local agent: resumed interrupted Cargo, recovered after forced shutdown, rejected a changed commit.")

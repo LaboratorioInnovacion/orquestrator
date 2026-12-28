@@ -1,8 +1,8 @@
 use super::{
     editor, git_actions, git_output,
     improvement::{
-        cargo_test, clean_revision, finish_check, prepare_preview, preview_git, reserve_check,
-        task_directory, test_manifest,
+        cargo_test, clean_revision, prepare_preview, preview_git, release_improvement,
+        reserve_check, reserve_improvement, task_directory, test_manifest,
     },
     improvement_proposals::{
         APPLY, MAX_CONTEXT_BYTES, MAX_FILE_BYTES, MAX_FILES, ModelChange, apply_changes,
@@ -23,7 +23,7 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -87,13 +87,56 @@ enum Action {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Resume {
+    proposal: String,
+    allow_cargo: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Discard {
+    proposal: String,
+}
+
 pub(super) async fn start(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Json(input): Json<Start>,
 ) -> Api<Json<Value>> {
+    begin(app, id, input.allow_cargo, None).await
+}
+
+pub(super) async fn resume(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(input): Json<Resume>,
+) -> Api<Json<Value>> {
+    begin(app, id, input.allow_cargo, Some(input.proposal)).await
+}
+
+pub(super) async fn discard(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(input): Json<Discard>,
+) -> Api<Json<Value>> {
     require_live(&app)?;
-    if !input.allow_cargo {
+    let _operation = APPLY.lock().await;
+    if !app.db.discard_saved_improvement(&id, &input.proposal)? {
+        return Err(conflict("El progreso guardado cambió."));
+    }
+    Ok(Json(json!({"state":"discarded"})))
+}
+
+async fn begin(
+    app: Arc<App>,
+    id: String,
+    allow_cargo: bool,
+    saved: Option<String>,
+) -> Api<Json<Value>> {
+    require_live(&app)?;
+    if !allow_cargo {
         return Err(bad("Autorizá la ejecución de Cargo en la copia temporal."));
     }
     let Provider::Codex(client) = &app.provider else {
@@ -104,25 +147,53 @@ pub(super) async fn start(
         .selected_model()?
         .ok_or_else(|| bad("Elegí un modelo de Codex."))?;
     let _operation = APPLY.lock().await;
-    if app.improvement_runner.is_running() {
-        return Err(conflict("Ya hay una ejecución de mejoras en curso."));
+    if app.improvement_runner.is_running() || app.shutdown.is_cancelled() {
+        return Err(conflict(
+            "Ya hay una ejecución de mejoras en curso o el motor se está cerrando.",
+        ));
     }
     let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
     let directory = task_directory(&app, &task.directory)?;
     let manifest = test_manifest(&directory)?;
     verify_branch(&task).await?;
     let revision = clean_revision(&directory).await?;
-    let proposal = Uuid::new_v4().to_string();
-    if !app.db.begin_improvement_proposal(&task.id, &proposal)? {
-        return Err(conflict("Terminá la propuesta abierta de esta tarea."));
-    }
-    let (check, cancellation) = match reserve_check(&app, id, Some((&proposal, &revision, true))) {
-        Ok(reserved) => reserved,
-        Err(error) => {
-            app.db
-                .finish_improvement_proposal(&proposal, Err(error.1))?;
-            return Err(error);
+    let (proposal, check, checkpoint, cancellation) = if let Some(proposal) = saved {
+        let stored = app
+            .db
+            .saved_improvement(&id, &proposal)?
+            .ok_or_else(|| conflict("El progreso guardado cambió."))?;
+        if stored.revision != revision {
+            return Err(conflict(
+                "La copia ya no apunta al commit guardado por el agente.",
+            ));
         }
+        let checkpoint = Checkpoint::decode(&stored.checkpoint)?;
+        let cancellation = reserve_improvement(&app, id, &stored.check, |_| {
+            if !app.db.resume_improvement(&stored.check, &proposal)? {
+                return Err(conflict("El progreso guardado cambió."));
+            }
+            Ok(())
+        })?;
+        (proposal, stored.check, checkpoint, cancellation)
+    } else {
+        let proposal = Uuid::new_v4().to_string();
+        let checkpoint = Checkpoint::new();
+        let payload = checkpoint.encode()?;
+        if !app.db.begin_improvement_proposal(&task.id, &proposal)? {
+            return Err(conflict(
+                "Terminá la propuesta o reanudá el progreso guardado de esta tarea.",
+            ));
+        }
+        let (check, cancellation) =
+            match reserve_check(&app, id, Some((&proposal, &revision, Some(&payload)))) {
+                Ok(reserved) => reserved,
+                Err(error) => {
+                    app.db
+                        .finish_improvement_proposal(&proposal, Err(error.1))?;
+                    return Err(error);
+                }
+            };
+        (proposal, check, checkpoint, cancellation)
     };
     let reply = json!({"id": proposal, "check": check});
     tokio::spawn(async move {
@@ -136,6 +207,7 @@ pub(super) async fn start(
         let run = AgentRun {
             app: &app,
             check: &check,
+            proposal: &proposal,
             task: &task,
             client: &client,
             model: &model,
@@ -143,10 +215,13 @@ pub(super) async fn start(
             manifest,
             cancellation: &deadline_token,
         };
-        let result = run.execute().await;
+        let result = run.execute(checkpoint).await;
         timer.abort();
         let mut state = "failed";
-        let record = if cancellation.is_cancelled() {
+        let record = if app.shutdown.is_cancelled() {
+            state = "interrupted";
+            Err("El motor se cerró. Podés reanudar con el último progreso guardado.")
+        } else if cancellation.is_cancelled() {
             state = "cancelled";
             Err("Cancelaste la ejecución del agente.")
         } else if deadline_token.is_cancelled() {
@@ -163,20 +238,66 @@ pub(super) async fn start(
         };
         if app
             .db
-            .finish_improvement_proposal(&proposal, record)
+            .finish_improvement_agent(&check, &proposal, state, record)
             .is_err()
         {
-            state = "failed";
-            eprintln!("No se pudo guardar la propuesta del agente.");
+            eprintln!("No se pudo guardar el resultado del agente.");
         }
-        finish_check(&app, &check, state);
+        release_improvement(&app);
     });
     Ok(Json(reply))
+}
+
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    version: u8,
+    completed_steps: usize,
+    tests: usize,
+    pending_test: bool,
+    verified: bool,
+    history: VecDeque<Value>,
+    read: HashSet<String>,
+    changes: BTreeMap<String, ImprovementChange>,
+}
+
+impl Checkpoint {
+    fn new() -> Self {
+        Self {
+            version: 1,
+            completed_steps: 0,
+            tests: 0,
+            pending_test: false,
+            verified: false,
+            history: VecDeque::new(),
+            read: HashSet::new(),
+            changes: BTreeMap::new(),
+        }
+    }
+
+    fn encode(&self) -> Api<String> {
+        serde_json::to_string(self)
+            .map_err(|_| unavailable("No se pudo guardar el progreso del agente."))
+    }
+
+    fn decode(text: &str) -> Api<Self> {
+        let error = || conflict("El progreso guardado es incompatible con esta versión.");
+        let state: Self = serde_json::from_str(text).map_err(|_| error())?;
+        if state.version != 1
+            || state.completed_steps > MAX_TURNS
+            || state.tests > MAX_TESTS
+            || (state.pending_test
+                && (state.tests == MAX_TESTS || state.completed_steps == MAX_TURNS))
+        {
+            return Err(error());
+        }
+        Ok(state)
+    }
 }
 
 struct AgentRun<'a> {
     app: &'a App,
     check: &'a str,
+    proposal: &'a str,
     task: &'a ImprovementTask,
     client: &'a OpenCode,
     model: &'a str,
@@ -189,12 +310,11 @@ struct Checkout {
     directory: String,
     paths: Vec<String>,
     limited: bool,
-    read: HashSet<String>,
-    changes: BTreeMap<String, ImprovementChange>,
+    progress: Checkpoint,
 }
 
 impl AgentRun<'_> {
-    async fn execute(&self) -> Api<(String, Vec<ImprovementChange>)> {
+    async fn execute(&self, checkpoint: Checkpoint) -> Api<(String, Vec<ImprovementChange>)> {
         let _active = self.app.workspace_proposals.reserve(self.app)?;
         self.log("Agente local · preparando una copia del commit de la tarea.\n")?;
         let worktrees = git_actions::worktree_directory(&self.app.project_worktrees)?;
@@ -209,7 +329,7 @@ impl AgentRun<'_> {
             scratch.path(),
         )
         .await?;
-        let checkout = Checkout::open(&directory).await?;
+        let checkout = Checkout::open(&directory, checkpoint).await?;
         self.run_steps(checkout, scratch.path()).await
     }
 
@@ -245,36 +365,36 @@ impl AgentRun<'_> {
                 "manifest": self.manifest,
             }).to_string()
         });
-        let mut history = VecDeque::new();
-        let mut tests = 0;
-        let mut verified = false;
-        for step in 1..=MAX_TURNS {
+        for step in checkout.progress.completed_steps + 1..=MAX_TURNS {
             if self.cancellation.is_cancelled() {
                 break;
             }
-            let mut messages = Vec::from([initial.clone()]);
-            messages.extend(history.iter().cloned());
-            let answer = self
-                .client
-                .complete(
-                    self.model,
-                    &messages,
-                    &[],
-                    self.cancellation.clone(),
-                    |_| true,
-                )
-                .await
-                .map_err(unavailable)?;
+            let answer = if checkout.progress.pending_test {
+                r#"{"action":"test"}"#.to_owned()
+            } else {
+                let mut messages = Vec::from([initial.clone()]);
+                messages.extend(checkout.progress.history.iter().cloned());
+                self.client
+                    .complete(
+                        self.model,
+                        &messages,
+                        &[],
+                        self.cancellation.clone(),
+                        |_| true,
+                    )
+                    .await
+                    .map_err(unavailable)?
+            };
             let payload = model_json(&answer);
             let parsed = serde_json::from_str::<Action>(payload);
             let result = match parsed {
-                Ok(Action::Finish { summary }) if verified => {
+                Ok(Action::Finish { summary }) if checkout.progress.verified => {
                     let summary = redact(summary.trim(), &mut 0);
                     if summary.is_empty() || summary.len() > 1000 {
                         json!({"error": "El resumen debe tener entre 1 y 1000 bytes."})
                     } else {
                         self.log("Pruebas aprobadas. La propuesta quedó pendiente de revisión.\n")?;
-                        return Ok((summary, checkout.changes.into_values().collect()));
+                        return Ok((summary, checkout.progress.changes.into_values().collect()));
                     }
                 }
                 Ok(Action::Finish { .. }) => {
@@ -288,27 +408,35 @@ impl AgentRun<'_> {
                     ))?;
                     return Err(bad("El agente informó un bloqueo. Revisá la actividad."));
                 }
-                Ok(Action::Test) if tests < MAX_TESTS => {
-                    tests += 1;
-                    let (state, output) = self.test(&checkout, scratch, tests).await?;
-                    verified = state == "passed" && !checkout.changes.is_empty();
-                    json!({"status": state, "output": output, "remaining_tests": MAX_TESTS - tests})
+                Ok(Action::Test) if checkout.progress.tests < MAX_TESTS => {
+                    checkout.progress.pending_test = true;
+                    self.save(&checkout.progress)?;
+                    let attempt = checkout.progress.tests + 1;
+                    let (state, output) = self.test(&checkout, scratch, attempt).await?;
+                    if self.cancellation.is_cancelled() {
+                        break;
+                    }
+                    checkout.progress.tests = attempt;
+                    checkout.progress.verified =
+                        state == "passed" && !checkout.progress.changes.is_empty();
+                    checkout.progress.pending_test = false;
+                    json!({"status": state, "output": output, "remaining_tests": MAX_TESTS - attempt})
                 }
                 Ok(Action::Test) => json!({"error": "Agotaste los intentos de Cargo."}),
                 Ok(action) => {
                     let description = action.description();
                     self.log(&format!("Paso {step} · {description}\n"))?;
-                    let (next, result, edited) = editor::blocking(move || {
+                    let (next, result) = editor::blocking(move || {
                         let edited = matches!(action, Action::Edit { .. });
                         let result = checkout
                             .inspect_or_edit(action)
                             .unwrap_or_else(|error| json!({"error": error.1}));
-                        Ok((checkout, result, edited))
+                        if edited && result.get("error").is_none() {
+                            checkout.progress.verified = false;
+                        }
+                        Ok((checkout, result))
                     })
                     .await?;
-                    if edited && result.get("error").is_none() {
-                        verified = false;
-                    }
                     checkout = next;
                     result
                 }
@@ -319,25 +447,40 @@ impl AgentRun<'_> {
             } else {
                 "Respuesta anterior demasiado larga.".to_owned()
             };
-            history.push_back(json!({"role":"assistant", "content":action}));
-            history.push_back(json!({"role":"user", "content":json!({
+            let progress = &mut checkout.progress;
+            progress
+                .history
+                .push_back(json!({"role":"assistant", "content":action}));
+            progress
+                .history
+                .push_back(json!({"role":"user", "content":json!({
                 "action_result": result, "turns_left": MAX_TURNS - step,
-                "staged_files": checkout.changes.keys().collect::<Vec<_>>(),
-                "latest_changes_passed": verified,
+                "staged_files": progress.changes.keys().collect::<Vec<_>>(),
+                "latest_changes_passed": progress.verified,
             }).to_string()}));
-            while history
+            while progress
+                .history
                 .iter()
                 .map(|message| message.to_string().len())
                 .sum::<usize>()
                 > MAX_HISTORY_BYTES
-                && history.len() > 2
+                && progress.history.len() > 2
             {
-                history.drain(..2);
+                progress.history.drain(..2);
             }
+            progress.completed_steps = step;
+            self.save(progress)?;
         }
         Err(bad(
             "El agente terminó sin una propuesta verificada. Revisá la actividad.",
         ))
+    }
+
+    fn save(&self, checkpoint: &Checkpoint) -> Api<()> {
+        self.app
+            .db
+            .save_improvement_checkpoint(self.proposal, &checkpoint.encode()?)?;
+        Ok(())
     }
 
     async fn test(
@@ -348,7 +491,7 @@ impl AgentRun<'_> {
     ) -> Api<(&'static str, String)> {
         self.log(&format!(
             "\nCargo test · intento {attempt} · {} archivo(s) editado(s)\n",
-            checkout.changes.len()
+            checkout.progress.changes.len()
         ))?;
         let test = tempfile::Builder::new()
             .prefix("test-")
@@ -361,7 +504,7 @@ impl AgentRun<'_> {
             .to_str()
             .ok_or_else(|| bad("La copia de pruebas no es UTF-8."))?
             .to_owned();
-        let changes: Vec<_> = checkout.changes.values().cloned().collect();
+        let changes: Vec<_> = checkout.progress.changes.values().cloned().collect();
         if !changes.is_empty() {
             editor::blocking(move || apply_changes(&directory, changes)).await?;
         }
@@ -387,7 +530,7 @@ impl AgentRun<'_> {
 }
 
 impl Checkout {
-    async fn open(directory: &FilePath) -> Api<Self> {
+    async fn open(directory: &FilePath, progress: Checkpoint) -> Api<Self> {
         let mut git = preview_git(directory);
         git.args(["ls-files", "--cached", "--stage", "-z"]);
         let (entries, limited) = git_output(git).await?;
@@ -407,8 +550,7 @@ impl Checkout {
                 .to_owned(),
             paths,
             limited,
-            read: HashSet::new(),
-            changes: BTreeMap::new(),
+            progress,
         })
     }
 
@@ -422,7 +564,8 @@ impl Checkout {
                     .paths
                     .iter()
                     .chain(
-                        self.changes
+                        self.progress
+                            .changes
                             .keys()
                             .filter(|path| !self.paths.contains(path)),
                     )
@@ -438,7 +581,7 @@ impl Checkout {
                     .contents(&path)
                     .ok_or_else(|| bad("El archivo no está disponible como texto editable."))?;
                 if self.paths.contains(&path) {
-                    self.read.insert(path.clone());
+                    self.progress.read.insert(path.clone());
                 }
                 Ok(json!({"path": path, "text": text}))
             }
@@ -451,7 +594,7 @@ impl Checkout {
         if !valid_path(path) {
             return None;
         }
-        if let Some(change) = self.changes.get(path) {
+        if let Some(change) = self.progress.changes.get(path) {
             return Some(change.replacement.clone());
         }
         if !self.paths.iter().any(|entry| entry == path) {
@@ -480,7 +623,8 @@ impl Checkout {
             .paths
             .iter()
             .chain(
-                self.changes
+                self.progress
+                    .changes
                     .keys()
                     .filter(|path| !self.paths.contains(path)),
             )
@@ -506,6 +650,7 @@ impl Checkout {
         }
         let end = self.paths.len()
             + self
+                .progress
                 .changes
                 .values()
                 .filter(|change| change.revision.is_none())
@@ -519,8 +664,9 @@ impl Checkout {
         let new = !self.paths.contains(&path);
         let mut redactions = 0;
         if !valid_path(&path)
-            || (!new && !self.read.contains(&path))
-            || (!self.changes.contains_key(&path) && self.changes.len() == MAX_FILES)
+            || (!new && !self.progress.read.contains(&path))
+            || (!self.progress.changes.contains_key(&path)
+                && self.progress.changes.len() == MAX_FILES)
             || text.len() > MAX_FILE_BYTES
             || {
                 redact(&text, &mut redactions);
@@ -535,7 +681,7 @@ impl Checkout {
             && self
                 .paths
                 .iter()
-                .chain(self.changes.keys())
+                .chain(self.progress.changes.keys())
                 .any(|entry| entry != &path && entry.eq_ignore_ascii_case(&path))
         {
             return Err(bad("Usá la misma capitalización que la ruta existente."));
@@ -547,7 +693,7 @@ impl Checkout {
             .as_ref()
             .is_some_and(|(_, document)| document.text == normalized)
         {
-            self.changes.remove(&path);
+            self.progress.changes.remove(&path);
             return Ok(json!({"restored": path}));
         }
         let mut staged = build_changes(
@@ -559,6 +705,7 @@ impl Checkout {
         )?;
         let change = staged.pop().expect("one validated change");
         let size = self
+            .progress
             .changes
             .values()
             .filter(|entry| entry.path != path)
@@ -568,7 +715,7 @@ impl Checkout {
         if size > MAX_CONTEXT_BYTES {
             return Err(bad("Los cambios superan los 32 KiB."));
         }
-        self.changes.insert(path.clone(), change);
+        self.progress.changes.insert(path.clone(), change);
         Ok(json!({"edited": path, "new": new}))
     }
 }

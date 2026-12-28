@@ -69,6 +69,14 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/workbench/improvements/{id}/agent",
             post(super::improvement_agent::start),
         )
+        .route(
+            "/workbench/improvements/{id}/agent/resume",
+            post(super::improvement_agent::resume),
+        )
+        .route(
+            "/workbench/improvements/{id}/agent/discard",
+            post(super::improvement_agent::discard),
+        )
         .route("/workbench/improvements/{id}/cancel-test", post(cancel))
 }
 
@@ -203,6 +211,15 @@ async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<
     let directory = check_directory(&app, &task.directory)?;
     let target = check_target(&app, &task)?;
     let _operation = APPLY.lock().await;
+    if app
+        .db
+        .latest_improvement_proposal(&id)?
+        .is_some_and(|proposal| proposal.resumable)
+    {
+        return Err(conflict(
+            "Reanudá o descartá el progreso guardado del agente antes de iniciar otra prueba.",
+        ));
+    }
     let (check, cancellation) = reserve_check(&app, id, None)?;
     let result = json!({"id":check});
     tokio::spawn(async move {
@@ -215,27 +232,44 @@ async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<
 pub(super) fn reserve_check(
     app: &App,
     task: String,
-    preview: Option<(&str, &str, bool)>,
+    preview: Option<(&str, &str, Option<&str>)>,
 ) -> Api<(String, CancellationToken)> {
+    let check = Uuid::new_v4().to_string();
+    let cancellation = reserve_improvement(app, task, &check, |task| {
+        app.db.start_improvement_check(&check, task, preview)?;
+        Ok(())
+    })?;
+    Ok((check, cancellation))
+}
+
+pub(super) fn reserve_improvement(
+    app: &App,
+    task: String,
+    check: &str,
+    persist: impl FnOnce(&str) -> Api<()>,
+) -> Api<CancellationToken> {
     let mut active = app.improvement_runner.0.lock().unwrap();
     if active.is_some() {
         return Err(conflict("Ya hay una prueba de mejora en curso."));
     }
-    let check = Uuid::new_v4().to_string();
     let cancellation = app.shutdown.child_token();
-    app.db.start_improvement_check(&check, &task, preview)?;
+    persist(&task)?;
     *active = Some(ActiveCheck {
-        id: check.clone(),
+        id: check.to_owned(),
         task,
         cancellation: cancellation.clone(),
     });
-    Ok((check, cancellation))
+    Ok(cancellation)
 }
 
 pub(super) fn finish_check(app: &App, check: &str, state: &str) {
     if app.db.finish_improvement_check(check, state).is_err() {
         eprintln!("No se pudo guardar el resultado de la prueba de mejora.");
     }
+    release_improvement(app);
+}
+
+pub(super) fn release_improvement(app: &App) {
     app.improvement_runner.0.lock().unwrap().take();
 }
 
@@ -266,7 +300,7 @@ async fn preview_test(
     check_directory(&app, &task.directory)?;
     verify_branch(&task).await?;
     let revision = clean_revision(FilePath::new(&task.directory)).await?;
-    let (check, cancellation) = reserve_check(&app, id, Some((&proposal.id, &revision, false)))?;
+    let (check, cancellation) = reserve_check(&app, id, Some((&proposal.id, &revision, None)))?;
     let result = json!({"id":check});
     tokio::spawn(async move {
         let state = run_preview(&app, &check, &task, proposal, &revision, cancellation).await;
