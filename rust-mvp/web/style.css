@@ -262,3 +262,7 @@ summary { cursor:pointer; }
 #improvement-proposal-diffs pre { max-height: 280px; overflow: auto; padding: 8px; }
 .diff-added { color: #a5efb8; }
 .diff-removed { color: #ffb4a8; }
+
+#improvement-suggestions { padding-inline-start: 20px; }
+#improvement-suggestions li { margin-block: 6px; overflow-wrap: anywhere; }
+#improvement-suggestions span { display: block; }

@@ -86,7 +86,7 @@ El SDD describe el producto y sus límites. El ciclo de mejora requiere una list
 
 El operador puede iniciar una propuesta de varios archivos desde una tarea. El daemon restringe el contexto de Codex a las rutas existentes seleccionadas, valida la respuesta estructurada y guarda el diff por archivo en SQLite. Al aprobar, comprueba todas las revisiones y aplica el conjunto con Git en la copia de la tarea. El operador puede iniciar Cargo desde esa misma aprobación. El estado, la fecha de revisión y el resultado de cada prueba quedan asociados a la tarea. Las aplicaciones interrumpidas requieren revisar el diff de la copia antes de volver a intentar.
 
-La automatización posterior necesita selección autónoma de tareas y archivos, propuestas que creen archivos nuevos, y presupuestos por ejecución. La integración mediante PR y la publicación requerirán una decisión humana.
+La búsqueda local puede sugerir archivos de texto versionados a partir de términos de la tarea. El operador revisa esas sugerencias y decide qué contenido enviar a Codex. También puede declarar rutas nuevas en carpetas existentes. La revisión muestra las altas junto con las ediciones y verifica que esas rutas sigan libres al aplicar. La prueba previa clona el commit de una copia de trabajo limpia, aplica la propuesta allí y registra la salida de Cargo junto a la revisión probada. El operador puede descartar la propuesta después de ver el resultado. La automatización posterior necesita toma autónoma de tareas y presupuestos por ejecución. La integración mediante PR y la publicación requerirán una decisión humana.
 
 ## Cambio de cuenta de Codex
 

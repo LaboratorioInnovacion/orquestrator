@@ -2,6 +2,7 @@ pub(crate) mod editor;
 mod git_actions;
 mod improvement;
 mod improvement_proposals;
+mod improvement_selection;
 pub use improvement::ImprovementRunner;
 
 pub fn improvement_application_in_progress() -> bool {

@@ -84,7 +84,7 @@ pub(super) struct Worktree {
     pub base_commit: String,
 }
 
-fn worktree_directory(path: &Path) -> Api<std::path::PathBuf> {
+pub(super) fn worktree_directory(path: &Path) -> Api<std::path::PathBuf> {
     let value = path.to_str().ok_or_else(|| bad("La ruta de las copias de trabajo no es UTF-8."))?;
     #[cfg(windows)]
     {

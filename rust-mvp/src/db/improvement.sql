@@ -42,3 +42,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS improvement_proposal_open ON improvement_propo
 UPDATE improvement_proposals
 SET state='interrupted', error='Se interrumpió la propuesta. Revisá el diff de la copia antes de volver a intentarlo.'
 WHERE state IN ('generating','applying');
+
+CREATE TABLE IF NOT EXISTS improvement_preview_checks (
+    check_id TEXT PRIMARY KEY REFERENCES improvement_checks(id),
+    proposal TEXT NOT NULL REFERENCES improvement_proposals(id),
+    base_commit TEXT NOT NULL
+) STRICT;

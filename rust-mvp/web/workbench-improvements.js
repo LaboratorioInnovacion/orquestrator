@@ -16,7 +16,14 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   const test = $('improvement-test');
   const cancel = $('improvement-cancel');
   const proposalForm = $('improvement-proposal-form');
+  const fileInput = $('improvement-proposal-files');
+  const newFilesInput = $('improvement-new-files');
+  const suggest = $('improvement-suggest');
+  const useSuggestions = $('improvement-use-suggestions');
+  const suggestionStatus = $('improvement-suggestion-status');
+  const suggestions = $('improvement-suggestions');
   const preview = $('improvement-proposal-preview');
+  const previewTest = $('improvement-preview-test');
   const diffs = $('improvement-proposal-diffs');
   const log = $('improvement-log');
   let visible = false;
@@ -27,6 +34,8 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   let selectedCheck;
   let proposal;
   let renderedProposal;
+  let suggestionPaths = [];
+  let suggestionTask;
   const taskURL = () => base + '/' + encodeURIComponent(list.value);
 
   function sync() {
@@ -36,8 +45,12 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     cancel.disabled = pending;
     const reviewing = proposal?.state === 'pending';
     $('improvement-propose').disabled = pending || reviewing || proposalBusy();
+    suggest.disabled = $('improvement-propose').disabled;
+    useSuggestions.disabled = suggest.disabled;
+    useSuggestions.hidden = suggestionPaths.length === 0;
     $('improvement-approve').disabled = pending || selectedCheck?.state === 'running';
     $('improvement-approve-test').disabled = $('improvement-approve').disabled;
+    previewTest.disabled = $('improvement-approve').disabled;
     $('improvement-discard').disabled = pending;
     cancel.hidden = selectedCheck?.state !== 'running';
   }
@@ -62,12 +75,13 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     preview.hidden = next?.state !== 'pending' && next?.state !== 'applied';
     $('improvement-approve').hidden = next?.state !== 'pending';
     $('improvement-approve-test').hidden = next?.state !== 'pending';
+    previewTest.hidden = next?.state !== 'pending';
     $('improvement-discard').hidden = next?.state !== 'pending';
     diffs.replaceChildren(...(next?.changes || []).map(change => {
       const file = document.createElement('details');
       file.open = true;
       const title = document.createElement('summary');
-      title.textContent = change.path;
+      title.textContent = change.revision === null ? 'Nuevo · ' + change.path : change.path;
       const diff = document.createElement('pre');
       for (const line of change.diff.split('\n')) {
         const row = document.createElement('span');
@@ -87,15 +101,24 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     const data = await api(taskURL());
     if (!visible || ticket !== epoch) return;
     active = data.task;
+    if (suggestionTask !== active.id) {
+      clearSuggestions();
+      suggestionTask = active.id;
+      proposalForm.reset();
+    }
     selectedCheck = data.check;
     renderProposal(data.proposal);
     detail.hidden = false;
     $('improvement-title').textContent = active.objective;
     $('improvement-criterion').textContent = 'Aceptación · ' + active.acceptance;
     $('improvement-copy').textContent = active.branch + ' · ' + active.base_commit.slice(0, 12) + ' · ' + active.directory;
-    const checkLabel = selectedCheck ? states[selectedCheck.state] : 'Todavía sin pruebas';
+    const type = selectedCheck?.proposal
+      ? (selectedCheck.proposal === proposal?.id ? 'Prueba previa · ' : 'Prueba previa de otra propuesta · ')
+      : '';
+    const baseCommit = selectedCheck?.base_commit ? ' · Commit ' + selectedCheck.base_commit.slice(0, 12) : '';
+    const checkLabel = selectedCheck ? type + states[selectedCheck.state] : 'Todavía sin pruebas';
     $('improvement-check-state').textContent = selectedCheck
-      ? checkLabel + ' · ' + (selectedCheck.finished_at || selectedCheck.started_at) + ' UTC'
+      ? checkLabel + ' · ' + (selectedCheck.finished_at || selectedCheck.started_at) + ' UTC' + baseCommit
       : checkLabel;
     list.options[list.selectedIndex].textContent = active.objective + ' · ' + checkLabel;
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
@@ -187,11 +210,56 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     await refresh(ticket);
   });
 
+  function clearSuggestions() {
+    suggestionPaths = [];
+    suggestions.replaceChildren();
+    suggestionStatus.textContent = '';
+  }
+
+  suggest.onclick = () => void action(async ticket => {
+    clearSuggestions();
+    sync();
+    suggestionStatus.textContent = 'Buscando en la copia de trabajo…';
+    try {
+      const result = await api(taskURL() + '/suggestions', {});
+      if (ticket !== epoch || !visible) {
+        suggestionStatus.textContent = '';
+        return;
+      }
+      suggestionPaths = result.files.map(file => file.path);
+      suggestions.replaceChildren(...result.files.map(file => {
+        const item = document.createElement('li');
+        const path = document.createElement('code');
+        path.textContent = file.path;
+        const reason = document.createElement('span');
+        const matches = [];
+        if (file.path_terms.length) matches.push('Ruta: ' + file.path_terms.join(', '));
+        if (file.content_terms.length) matches.push('Contenido: ' + file.content_terms.join(', '));
+        reason.textContent = matches.join(' · ');
+        item.append(path, reason);
+        return item;
+      }));
+      const message = suggestionPaths.length
+        ? 'Revisá las coincidencias antes de usar las rutas.'
+        : 'No hubo coincidencias. Podés ingresar los archivos manualmente.';
+      suggestionStatus.textContent = result.limited
+        ? message + ' La búsqueda alcanzó su límite de archivos.'
+        : message;
+    } catch (error) {
+      suggestionStatus.textContent = ticket === epoch ? error.message : '';
+    }
+  });
+
+  useSuggestions.onclick = () => {
+    fileInput.value = suggestionPaths.join('\n');
+    fileInput.focus();
+  };
+
   proposalForm.onsubmit = event => {
     event.preventDefault();
     void action(async ticket => {
-      const files = $('improvement-proposal-files').value.split('\n').map(path => path.trim()).filter(Boolean);
-      await api(taskURL() + '/proposal', {files});
+      const paths = input => input.value.split('\n').map(path => path.trim()).filter(Boolean);
+      await api(taskURL() + '/proposal', {files:paths(fileInput), new_files:paths(newFilesInput)});
       await refresh(ticket);
     });
   };
@@ -212,6 +280,10 @@ export function setupImprovements(api, {source, open, hasDraft}) {
       }
     });
   }
+  previewTest.onclick = () => void action(async ticket => {
+    await api(taskURL() + '/preview-test', {proposal:proposal.id});
+    await refresh(ticket);
+  });
   $('improvement-approve').onclick = () => review(true, false);
   $('improvement-approve-test').onclick = () => review(true, true);
   $('improvement-discard').onclick = () => review(false, false);
@@ -240,6 +312,8 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     reset() {
       form.reset();
       proposalForm.reset();
+      clearSuggestions();
+      suggestionTask = undefined;
       renderProposal(undefined);
       list.replaceChildren();
       detail.hidden = true;

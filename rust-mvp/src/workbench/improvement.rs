@@ -1,5 +1,13 @@
-use super::{editor, git_actions, require_live};
-use crate::{Api, App, bad, conflict, db::improvement::ImprovementTask, missing, unavailable};
+use super::{
+    editor, git_actions, git_command, git_output,
+    improvement_proposals::{APPLY, apply_changes, verify_branch},
+    require_live, run_git_with_timeout,
+};
+use crate::{
+    Api, App, bad, conflict,
+    db::improvement::{ImprovementProposal, ImprovementTask},
+    missing, unavailable,
+};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -52,6 +60,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/workbench/improvements", get(list).post(create))
         .route("/workbench/improvements/{id}", get(detail))
         .route("/workbench/improvements/{id}/test", post(start))
+        .route(
+            "/workbench/improvements/{id}/preview-test",
+            post(preview_test),
+        )
         .route("/workbench/improvements/{id}/cancel-test", post(cancel))
 }
 
@@ -118,6 +130,11 @@ pub(super) fn task_directory(app: &App, directory: &str) -> Api<PathBuf> {
 
 fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
     let directory = task_directory(app, directory)?;
+    check_manifest(&directory)?;
+    Ok(directory)
+}
+
+fn check_manifest(directory: &FilePath) -> Api<()> {
     let name = directory
         .to_str()
         .ok_or_else(|| bad("La ruta de la copia no es UTF-8."))?;
@@ -127,7 +144,7 @@ fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
     if !manifest.is_file() {
         return Err(bad("El manifiesto de pruebas no es un archivo."));
     }
-    Ok(directory)
+    Ok(())
 }
 
 fn check_target(app: &App, task: &ImprovementTask) -> Api<PathBuf> {
@@ -160,30 +177,222 @@ async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<
     let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
     let directory = check_directory(&app, &task.directory)?;
     let target = check_target(&app, &task)?;
-    let check = Uuid::new_v4().to_string();
-    let cancellation = app.shutdown.child_token();
-    let _operation = super::improvement_proposals::APPLY.lock().await;
-    {
-        let mut active = app.improvement_runner.0.lock().unwrap();
-        if active.is_some() {
-            return Err(conflict("Ya hay una prueba de mejora en curso."));
-        }
-        app.db.start_improvement_check(&check, &id)?;
-        *active = Some(ActiveCheck {
-            id: check.clone(),
-            task: id,
-            cancellation: cancellation.clone(),
-        });
-    }
+    let _operation = APPLY.lock().await;
+    let (check, cancellation) = reserve_check(&app, id, None)?;
     let result = json!({"id":check});
     tokio::spawn(async move {
         let state = run_check(&app, &check, &directory, &target, cancellation).await;
-        if app.db.finish_improvement_check(&check, state).is_err() {
-            eprintln!("No se pudo guardar el resultado de la prueba de mejora.");
-        }
-        app.improvement_runner.0.lock().unwrap().take();
+        finish_check(&app, &check, state);
     });
     Ok(Json(result))
+}
+
+fn reserve_check(
+    app: &App,
+    task: String,
+    preview: Option<(&str, &str)>,
+) -> Api<(String, CancellationToken)> {
+    let mut active = app.improvement_runner.0.lock().unwrap();
+    if active.is_some() {
+        return Err(conflict("Ya hay una prueba de mejora en curso."));
+    }
+    let check = Uuid::new_v4().to_string();
+    let cancellation = app.shutdown.child_token();
+    app.db.start_improvement_check(&check, &task, preview)?;
+    *active = Some(ActiveCheck {
+        id: check.clone(),
+        task,
+        cancellation: cancellation.clone(),
+    });
+    Ok((check, cancellation))
+}
+
+fn finish_check(app: &App, check: &str, state: &str) {
+    if app.db.finish_improvement_check(check, state).is_err() {
+        eprintln!("No se pudo guardar el resultado de la prueba de mejora.");
+    }
+    app.improvement_runner.0.lock().unwrap().take();
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewRequest {
+    proposal: String,
+}
+
+async fn preview_test(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    Json(request): Json<PreviewRequest>,
+) -> Api<Json<Value>> {
+    require_live(&app)?;
+    let _operation = APPLY.lock().await;
+    if app.improvement_runner.is_running() {
+        return Err(conflict("Ya hay una prueba de mejora en curso."));
+    }
+    let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
+    let proposal = app
+        .db
+        .latest_improvement_proposal(&id)?
+        .ok_or_else(missing)?;
+    if proposal.state != "pending" || proposal.id != request.proposal {
+        return Err(conflict("La propuesta abierta cambió."));
+    }
+    check_directory(&app, &task.directory)?;
+    verify_branch(&task).await?;
+    let source = FilePath::new(&task.directory);
+    let mut git = preview_git(source);
+    git.args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ]);
+    let (status, truncated) = git_output(git).await?;
+    if truncated || !status.is_empty() {
+        return Err(conflict(
+            "Confirmá o apartá los cambios previos de la copia de trabajo antes de probar una propuesta.",
+        ));
+    }
+    let mut git = preview_git(source);
+    git.args(["rev-parse", "--verify", "HEAD"]);
+    let (output, _) = git_output(git).await?;
+    let revision = String::from_utf8_lossy(&output).trim().to_owned();
+    if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(bad(
+            "Git no devolvió un commit válido para la prueba previa.",
+        ));
+    }
+    let (check, cancellation) = reserve_check(&app, id, Some((&proposal.id, &revision)))?;
+    let result = json!({"id":check});
+    tokio::spawn(async move {
+        let state = run_preview(&app, &check, &task, proposal, &revision, cancellation).await;
+        finish_check(&app, &check, state);
+    });
+    Ok(Json(result))
+}
+
+fn preview_git(path: &FilePath) -> Command {
+    let mut git = git_command(path);
+    git.env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+    git
+}
+
+async fn prepare_preview(
+    source: &FilePath,
+    directory: &FilePath,
+    hooks: &FilePath,
+    revision: &str,
+) -> Api<()> {
+    let mut clone = preview_git(source);
+    clone
+        .args([
+            "clone",
+            "--quiet",
+            "--local",
+            "--no-checkout",
+            "--no-hardlinks",
+            "--no-recurse-submodules",
+            "--",
+        ])
+        .arg(source)
+        .arg(directory);
+    run_git_with_timeout(
+        clone,
+        "Git no pudo copiar el repositorio para probar la propuesta.",
+        Duration::from_secs(60),
+    )
+    .await?;
+    let mut checkout = preview_git(directory);
+    let mut hooks_option = std::ffi::OsString::from("core.hooksPath=");
+    hooks_option.push(hooks);
+    // Copy only the checkout settings that affect the reviewed file contents.
+    for key in ["core.autocrlf", "core.eol"] {
+        let mut config = preview_git(source);
+        config.args(["config", "--get", key]);
+        if let Ok((value, false)) = git_output(config).await {
+            let value = String::from_utf8_lossy(&value);
+            checkout.args(["-c", &format!("{key}={}", value.trim())]);
+        }
+    }
+    checkout.arg("-c").arg(hooks_option).args([
+        "-c",
+        "core.longpaths=true",
+        "checkout",
+        "--quiet",
+        "--detach",
+        revision,
+    ]);
+    run_git_with_timeout(
+        checkout,
+        "Git no pudo abrir el commit para la prueba previa.",
+        Duration::from_secs(60),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn run_preview(
+    app: &App,
+    check: &str,
+    task: &ImprovementTask,
+    proposal: ImprovementProposal,
+    revision: &str,
+    cancellation: CancellationToken,
+) -> &'static str {
+    let outcome: Api<&'static str> = async {
+        let worktrees = git_actions::worktree_directory(&app.project_worktrees)?;
+        let scratch = tempfile::Builder::new()
+            .prefix("preview-")
+            .tempdir_in(worktrees)
+            .map_err(|_| unavailable("No se pudo crear la carpeta de prueba temporal."))?;
+        let directory = scratch.path().join("checkout");
+        let source = FilePath::new(&task.directory);
+        let hooks = scratch.path().join("empty-hooks");
+        std::fs::create_dir(&hooks)
+            .map_err(|_| unavailable("No se pudo preparar la copia temporal."))?;
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Ok("cancelled"),
+            prepared = prepare_preview(source, &directory, &hooks, revision) => prepared?,
+        };
+        check_manifest(&directory)?;
+        let patch_directory = directory
+            .to_str()
+            .ok_or_else(|| bad("La copia temporal no es UTF-8."))?
+            .to_owned();
+        editor::blocking(move || apply_changes(&patch_directory, proposal.changes)).await?;
+        let _ = app.db.append_improvement_output(
+            check,
+            "Prueba previa en una copia temporal.
+"
+            .as_bytes(),
+            false,
+        );
+        Ok(run_check(
+            app,
+            check,
+            &directory,
+            &scratch.path().join("target"),
+            cancellation,
+        )
+        .await)
+    }
+    .await;
+    match outcome {
+        Ok(state) => state,
+        Err(error) => {
+            let _ = app
+                .db
+                .append_improvement_output(check, error.1.as_bytes(), false);
+            "failed"
+        }
+    }
 }
 
 #[derive(Deserialize)]

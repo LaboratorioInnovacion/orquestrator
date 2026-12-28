@@ -262,8 +262,16 @@
           </div>
           <p>Ejecutá pruebas solo en repositorios de confianza. Cargo ejecuta código del proyecto.</p>
           <form id="improvement-proposal-form">
+            <div class="actions">
+              <button id="improvement-suggest" type="button" class="secondary">Sugerir archivos</button>
+              <button id="improvement-use-suggestions" type="button" class="secondary" hidden>Usar estas rutas</button>
+            </div>
+            <p id="improvement-suggestion-status" role="status"></p>
+            <ul id="improvement-suggestions" aria-label="Archivos sugeridos"></ul>
             <label for="improvement-proposal-files">Archivos para Codex</label>
-            <textarea id="improvement-proposal-files" rows="3" required placeholder="Una ruta relativa por línea"></textarea>
+            <textarea id="improvement-proposal-files" rows="3" placeholder="Una ruta relativa por línea"></textarea>
+            <label for="improvement-new-files">Rutas nuevas permitidas (opcional)</label>
+            <textarea id="improvement-new-files" rows="2" placeholder="Ej. rust-mvp/tests/regression.rs"></textarea>
             <p>Codex recibe el objetivo, el criterio de aceptación y el contenido de los archivos elegidos.</p>
             <button id="improvement-propose" type="submit">Generar propuesta</button>
           </form>
@@ -272,6 +280,7 @@
             <p id="improvement-proposal-summary"></p>
             <div id="improvement-proposal-diffs"></div>
             <div class="actions">
+              <button type="button" class="secondary" id="improvement-preview-test">Probar en copia temporal</button>
               <button type="button" id="improvement-approve">Aplicar propuesta</button>
               <button type="button" class="secondary" id="improvement-approve-test">Aplicar y ejecutar pruebas</button>
               <button type="button" class="secondary" id="improvement-discard">Descartar</button>

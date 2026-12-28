@@ -138,7 +138,7 @@ class ModelFixture(BaseHTTPRequestHandler):
             self.server.prompts.append(prompt)
             if "files" in prompt:
                 reply = {"summary": "Mejora y prueba", "changes": [
-                    {"path": file["path"], "text": file["text"].rstrip("\n") + "\npropuesta\n"}
+                    {"path": file["path"], "text": (file["text"] or "").rstrip("\n") + "\npropuesta\n"}
                     for file in prompt["files"]
                 ]}
             else:
@@ -238,20 +238,38 @@ def check_task_proposal(call, project):
     first = project / "local.txt"
     second = project / "prueba de edición.txt"
     second.write_bytes("cobertura\r\n".encode())
-    subprocess.run(["git", "-C", str(project), "add", "--", second.name], check=True)
+    (project / ".env").write_text("cobertura edición", encoding="utf-8")
+    crate = project / "rust-mvp"
+    (crate / "src").mkdir(parents=True)
+    (crate / "Cargo.toml").write_text(
+        '[package]\nname="orq-preview"\nversion="0.1.0"\nedition="2021"\n', encoding="utf-8",
+    )
+    (crate / "Cargo.lock").write_text(
+        'version=3\n[[package]]\nname="orq-preview"\nversion="0.1.0"\n', encoding="utf-8",
+    )
+    (crate / "src" / "lib.rs").write_text("#[test] fn preview_fixture() {}\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(project), "add", "--", second.name, ".env", "rust-mvp"], check=True)
     subprocess.run(["git", "-C", str(project), "-c", "commit.gpgsign=false",
                     "commit", "-qm", "Agregar prueba"], check=True)
     task = call("/workbench/improvements", {
-        "repository": str(project), "objective": "Arreglar el cálculo",
-        "acceptance": "Modificar la función y la prueba",
+        "repository": str(project), "objective": "Revisar cobertura de edición",
+        "acceptance": "Conservar la cobertura",
     })
     route = "/workbench/improvements/" + task["id"]
     worktree = Path(task["directory"])
     base = worktree / first.name
     test = worktree / second.name
+    new_test = worktree / "otra prueba.txt"
+
+    result = call(route + "/suggestions", {})
+    assert [item["path"] for item in result["files"]] == [second.name], result
+    assert result["files"][0]["path_terms"] == ["edición"]
+    assert result["files"][0]["content_terms"] == ["cobertura"]
+    assert call(route)["proposal"] is None
+    assert test.read_bytes() == second.read_bytes()
 
     def propose():
-        accepted = call(route + "/proposal", {"files": [first.name, second.name]})
+        accepted = call(route + "/proposal", {"files": [first.name, second.name], "new_files": [new_test.name]})
         for _ in range(120):
             result = call(route)["proposal"]
             if result["id"] == accepted["id"] and result["state"] != "generating":
@@ -261,11 +279,27 @@ def check_task_proposal(call, project):
         raise AssertionError("task proposal did not finish")
 
     proposal = propose()
-    assert len(proposal["changes"]) == 2
+    assert len(proposal["changes"]) == 3
+    assert "new file mode 100644" in proposal["changes"][2]["diff"]
     assert "+propuesta" in proposal["changes"][0]["diff"]
     original_base = base.read_bytes()
     assert "propuesta" not in base.read_text(encoding="utf-8")
     assert test.read_bytes() == second.read_bytes()
+    preview = call(route + "/preview-test", {"proposal": proposal["id"]})
+    for _ in range(200):
+        current = call(route)
+        check = current["check"]
+        if check["id"] == preview["id"] and check["state"] != "running":
+            assert check["state"] == "passed", check["output"]
+            assert "test preview_fixture ... ok" in check["output"]
+            assert check["proposal"] == proposal["id"] and check["base_commit"] == task["base_commit"]
+            assert current["proposal"]["state"] == "pending"
+            break
+        time.sleep(0.15)
+    else:
+        raise AssertionError("preview tests did not finish")
+    assert base.read_bytes() == original_base
+    assert not new_test.exists()
     test.write_bytes(b"revision externa\r\n")
     try:
         call(route + "/review", {"proposal": proposal["id"], "approve": True})
@@ -274,13 +308,27 @@ def check_task_proposal(call, project):
     else:
         raise AssertionError("obsolete proposal was applied")
     assert base.read_bytes() == original_base
+    assert not new_test.exists()
     assert test.read_bytes() == b"revision externa\r\n"
+
+    collision = propose()
+    new_test.write_bytes(b"archivo creado mientras esperaba")
+    try:
+        call(route + "/review", {"proposal": collision["id"], "approve": True})
+    except HTTPError as error:
+        assert error.code == 409
+    else:
+        raise AssertionError("proposal overwrote a newly created file")
+    assert base.read_bytes() == original_base
+    assert new_test.read_bytes() == b"archivo creado mientras esperaba"
+    new_test.unlink()
 
     fresh = propose()
     assert fresh["id"] != proposal["id"]
     call(route + "/review", {"proposal": fresh["id"], "approve": True})
     assert base.read_text(encoding="utf-8").endswith("propuesta\n")
     assert test.read_bytes() == b"revision externa\r\npropuesta\r\n"
+    assert new_test.read_bytes() == b"\npropuesta\n"
     assert call(route)["proposal"]["state"] == "applied"
     assert call(route)["proposal"]["reviewed_at"]
     assert first.read_text(encoding="utf-8") == "borrador original"

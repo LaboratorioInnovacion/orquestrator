@@ -23,6 +23,8 @@ pub struct ImprovementCheck {
     pub truncated: bool,
     pub started_at: String,
     pub finished_at: Option<String>,
+    pub proposal: Option<String>,
+    pub base_commit: Option<String>,
 }
 
 const TASK_QUERY: &str = "SELECT id,repository,objective,acceptance,directory,branch,base_commit,created_at,
@@ -75,8 +77,9 @@ impl Db {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT id,state,output,truncated,started_at,finished_at FROM improvement_checks
-             WHERE task=?1 ORDER BY rowid DESC LIMIT 1",
+                "SELECT c.id,c.state,c.output,c.truncated,c.started_at,c.finished_at,p.proposal,p.base_commit
+             FROM improvement_checks c LEFT JOIN improvement_preview_checks p ON p.check_id=c.id
+             WHERE c.task=?1 ORDER BY c.rowid DESC LIMIT 1",
                 [task],
                 |row| {
                     let output: Vec<u8> = row.get(2)?;
@@ -87,18 +90,33 @@ impl Db {
                         truncated: row.get(3)?,
                         started_at: row.get(4)?,
                         finished_at: row.get(5)?,
+                    proposal: row.get(6)?,
+                    base_commit: row.get(7)?,
                     })
                 },
             )
             .optional()
     }
 
-    pub fn start_improvement_check(&self, id: &str, task: &str) -> Result<()> {
-        self.0.lock().unwrap().execute(
+    pub fn start_improvement_check(
+        &self,
+        id: &str,
+        task: &str,
+        preview: Option<(&str, &str)>,
+    ) -> Result<()> {
+        let mut connection = self.0.lock().unwrap();
+        let tx = connection.transaction()?;
+        tx.execute(
             "INSERT INTO improvement_checks(id,task,state) VALUES(?1,?2,'running')",
             params![id, task],
         )?;
-        Ok(())
+        if let Some((proposal, base_commit)) = preview {
+            tx.execute(
+                "INSERT INTO improvement_preview_checks(check_id,proposal,base_commit) VALUES(?1,?2,?3)",
+                params![id, proposal, base_commit],
+            )?;
+        }
+        tx.commit()
     }
 
     pub fn append_improvement_output(&self, id: &str, bytes: &[u8], truncated: bool) -> Result<()> {
@@ -123,7 +141,7 @@ impl Db {
 #[derive(Serialize, serde::Deserialize)]
 pub struct ImprovementChange {
     pub path: String,
-    pub revision: String,
+    pub revision: Option<String>,
     pub replacement: String,
     pub diff: String,
 }
