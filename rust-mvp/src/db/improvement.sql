@@ -63,3 +63,8 @@ CREATE TABLE IF NOT EXISTS improvement_agent_progress (
     proposal TEXT PRIMARY KEY REFERENCES improvement_proposals(id) ON DELETE CASCADE,
     checkpoint TEXT NOT NULL
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS improvement_test_profiles (
+    task TEXT PRIMARY KEY REFERENCES improvement_tasks(id) ON DELETE CASCADE,
+    profile TEXT NOT NULL CHECK(profile IN ('cargo','npm','unittest','pytest'))
+) STRICT;

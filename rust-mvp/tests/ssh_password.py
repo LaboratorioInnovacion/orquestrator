@@ -141,6 +141,8 @@ class ModelFixture(BaseHTTPRequestHandler):
             if "protocol" in prompt:
                 if prompt["objective"].startswith("Reinicio"):
                     reply = resumed_agent_reply(self.server, history, prompt["objective"])
+                elif prompt["objective"].startswith("Perfil "):
+                    reply = profile_agent_reply(history, prompt["objective"].split()[1])
                 else:
                     reply = agent_reply(history, prompt)
             elif "files" in prompt:
@@ -564,6 +566,66 @@ def check_agent_restart(executable, root, project, provider):
             daemon.wait(timeout=10)
 
 
+def profile_agent_reply(history, profile):
+    step = (len(history) - 1) // 2
+    source = "sum.cjs" if profile == "Node" else "calculator.py"
+    fixed = "module.exports = (a, b) => a + b;\n" if profile == "Node" else "def total(a, b):\n    return a + b\n"
+    if step in (2, 4):
+        result = json.loads(history[-1]["content"])["action_result"]
+        assert result["status"] == ("failed" if step == 2 else "passed"), result
+    return [
+        {"action":"read", "path":source},
+        {"action":"test"},
+        {"action":"edit", "path":source, "text":fixed},
+        {"action":"test"},
+        {"action":"finish", "summary":"La prueba pasa después de corregir la suma."},
+    ][step]
+
+
+def check_agent_profiles(call, root):
+    fixtures = [
+        ("Node", "npm test", None, {
+            "package.json": '{"scripts":{"test":"node --test"}}',
+            "sum.cjs": "module.exports = (a, b) => a - b;\n",
+            "sum.test.cjs": "require('node:test')('sum', () => require('node:assert/strict').equal(require('./sum.cjs')(5, 3), 8));\n",
+        }, "sum.cjs", "a + b"),
+        ("Python", "Python unittest", "unittest", {
+            "calculator.py": "def total(a, b):\n    return a - b\n",
+            "tests/test_calculator.py": "import unittest\nfrom calculator import total\nclass TestSum(unittest.TestCase):\n    def test_sum(self): self.assertEqual(total(5, 3), 8)\n",
+        }, "calculator.py", "a + b"),
+    ]
+    for profile, command, choice, files, source, expected in fixtures:
+        repo = root / (profile + " fixture")
+        repo.mkdir()
+        for name, content in files.items():
+            target = repo / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        git = ["git", "-C", str(repo)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "Base"], check=True)
+        task = call("/workbench/improvements", {"repository": str(repo), "objective": f"Perfil {profile}",
+                    "acceptance": "La prueba de suma pasa.", "test_profile": choice})
+        path = "/workbench/improvements/" + task["id"]
+        assert call(path)["test"]["command"] == command
+        call(path + "/agent", {"allow_tests": True})
+        for _ in range(600):
+            result = call(path)
+            if result["check"]["state"] != "running":
+                break
+            time.sleep(0.1)
+        assert result["check"]["state"] == "passed", result
+        assert f"Resultado de {command}: failed" in result["check"]["output"]
+        assert f"Resultado de {command}: passed" in result["check"]["output"]
+        copy = Path(task["directory"])
+        assert (copy / source).read_text(encoding="utf-8") == files[source]
+        call(path + "/review", {"proposal": result["proposal"]["id"], "approve": True})
+        assert expected in (copy / source).read_text(encoding="utf-8")
+        assert (repo / source).read_text(encoding="utf-8") == files[source]
+
+
 def check(executable):
     with Fixture(("127.0.0.1", 0), SshHandler) as ssh, tempfile.TemporaryDirectory(
         prefix="Orquestrator SSH "
@@ -625,6 +687,7 @@ def check(executable):
                     check_local_improvement(call, provider, ssh.project)
                     check_task_proposal(call, ssh.project)
                     check_local_agent(call, ssh.project)
+                    check_agent_profiles(call, root)
                     result = post(path, {"password": "incorrecta"})
                     assert result["last_test"] == "authentication", ("incorrect password", result["last_test"])
                     attempts = len(ssh.auth_attempts)
@@ -654,3 +717,4 @@ if __name__ == "__main__":
     check(parser.parse_args().daemon.resolve())
     print("OpenSSH: password accepted, denial classified, unverified host blocked, no persistence.")
     print("Local agent: resumed interrupted Cargo, recovered after forced shutdown, rejected a changed commit.")
+    print("Test profiles: npm and unittest fixed a failing test in an isolated copy.")

@@ -247,6 +247,14 @@
         <form id="improvement-form">
           <label for="improvement-repo">Repositorio local</label>
           <input id="improvement-repo" required placeholder="Ruta absoluta del repositorio" autocomplete="off">
+          <label for="improvement-test-profile">Perfil de pruebas</label>
+          <select id="improvement-test-profile">
+            <option value="auto">Detectar automáticamente</option>
+            <option value="cargo">Rust · cargo test</option>
+            <option value="npm">Node · npm test</option>
+            <option value="unittest">Python · unittest</option>
+            <option value="pytest">Python · pytest</option>
+          </select>
           <label for="improvement-objective">Objetivo</label>
           <textarea id="improvement-objective" required maxlength="1200" rows="2"></textarea>
           <label for="improvement-acceptance">Criterio de aceptación</label>
@@ -263,13 +271,13 @@
           <div class="actions">
             <button type="button" class="secondary" id="improvement-open">Abrir copia</button>
             <button type="button" class="secondary" id="improvement-diff">Ver cambios de la copia</button>
-            <button type="button" id="improvement-test">Ejecutar cargo test</button>
+            <button type="button" id="improvement-test">Ejecutar pruebas</button>
             <button type="button" class="secondary" id="improvement-cancel" hidden>Cancelar pruebas</button>
           </div>
-          <p>Ejecutá pruebas solo en repositorios de confianza. Cargo ejecuta código con tus permisos locales.</p>
+          <p id="improvement-test-profile-status" role="status"></p>
           <fieldset id="improvement-agent-controls">
             <legend>Agente local</legend>
-            <label><input type="checkbox" id="improvement-agent-consent"> Autorizo a Codex a leer el proyecto y a Orquestrator a probar sus cambios con Cargo en una copia temporal.</label>
+            <label><input type="checkbox" id="improvement-agent-consent"> Autorizo a Codex a leer el proyecto y a Orquestrator a ejecutar el perfil de pruebas en una copia temporal con mis permisos locales.</label>
             <div class="actions">
               <button type="button" id="improvement-agent" disabled>Ejecutar agente local</button>
               <button type="button" id="improvement-discard-progress" class="secondary" hidden>Descartar progreso guardado</button>

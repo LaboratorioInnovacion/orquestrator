@@ -36,6 +36,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   let timer;
   let epoch = 0;
   let selectedCheck;
+  let testProfile;
   let proposal;
   let renderedProposal;
   let suggestionPaths = [];
@@ -46,12 +47,12 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
     $('improvement-create').disabled = pending;
     list.disabled = pending;
     const resumable = proposal?.resumable;
-    test.disabled = pending || resumable || selectedCheck?.state === 'running';
+    test.disabled = pending || !testProfile || resumable || selectedCheck?.state === 'running';
     cancel.disabled = pending;
     cancel.textContent = selectedCheck?.agent ? 'Detener agente' : 'Cancelar pruebas';
     const reviewing = proposal?.state === 'pending';
     $('improvement-propose').disabled = pending || reviewing || resumable || proposalBusy();
-    consent.disabled = pending || reviewing || proposalBusy() || selectedCheck?.state === 'running';
+    consent.disabled = pending || !testProfile || reviewing || proposalBusy() || selectedCheck?.state === 'running';
     agent.disabled = consent.disabled || !consent.checked;
     agent.textContent = resumable ? 'Reanudar agente' : 'Ejecutar agente local';
     discardProgress.hidden = !resumable;
@@ -60,8 +61,8 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
     useSuggestions.disabled = suggest.disabled;
     useSuggestions.hidden = suggestionPaths.length === 0;
     $('improvement-approve').disabled = pending || selectedCheck?.state === 'running';
-    $('improvement-approve-test').disabled = $('improvement-approve').disabled;
-    previewTest.disabled = $('improvement-approve').disabled;
+    $('improvement-approve-test').disabled = !testProfile || $('improvement-approve').disabled;
+    previewTest.disabled = $('improvement-approve-test').disabled;
     $('improvement-discard').disabled = pending;
     cancel.hidden = selectedCheck?.state !== 'running';
   }
@@ -122,6 +123,11 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
       consent.checked = false;
     }
     selectedCheck = data.check;
+    testProfile = data.test;
+    $('improvement-test-profile-status').textContent = testProfile
+      ? testProfile.command + ' · las pruebas se ejecutan con tus permisos locales.'
+      : data.test_error || '';
+
     renderProposal(data.proposal);
     detail.hidden = false;
     $('improvement-title').textContent = active.objective;
@@ -205,6 +211,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
         objective:$('improvement-objective').value.trim(),
         acceptance:$('improvement-acceptance').value.trim(),
         session_id:linkedChat,
+        test_profile:$('improvement-test-profile').value,
       });
       if (!visible || ticket !== epoch) return;
       $('improvement-objective').value = '';
@@ -232,7 +239,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   agent.onclick = () => void action(async ticket => {
     const resume = proposal?.resumable;
     await api(taskURL() + (resume ? '/agent/resume' : '/agent'), {
-      allow_cargo: consent.checked,
+      allow_tests: consent.checked,
       ...(resume ? {proposal: proposal.id} : {}),
     });
     consent.checked = false;
@@ -374,6 +381,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
       status.textContent = '';
       active = undefined;
       selectedCheck = undefined;
+      testProfile = undefined;
     },
   };
 }

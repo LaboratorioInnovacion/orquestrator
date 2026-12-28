@@ -2,6 +2,7 @@ pub(crate) mod editor;
 mod git_actions;
 mod improvement;
 mod improvement_agent;
+mod improvement_profiles;
 mod improvement_proposals;
 mod improvement_selection;
 pub use improvement::ImprovementRunner;

@@ -1,5 +1,6 @@
 use super::{
     editor, git_actions, git_command, git_output,
+    improvement_profiles::{self, TestCommand},
     improvement_proposals::{APPLY, apply_changes, verify_branch},
     require_live, run_git_with_timeout,
 };
@@ -54,6 +55,7 @@ struct Entry {
     objective: String,
     acceptance: String,
     session_id: Option<String>,
+    test_profile: Option<String>,
 }
 
 pub(super) fn routes() -> Router<Arc<App>> {
@@ -114,6 +116,8 @@ async fn create(
     {
         return Err(missing());
     }
+    let test_profile =
+        improvement_profiles::requested(input.test_profile.as_deref())?.map(str::to_owned);
     let copy = git_actions::prepare_worktree(&app, repository).await?;
     let task = ImprovementTask {
         id: Uuid::new_v4().to_string(),
@@ -126,6 +130,7 @@ async fn create(
         created_at: String::new(),
         check_state: None,
         session_id: input.session_id,
+        test_profile,
     };
     app.db.add_improvement(&task)?;
     Ok(Json(
@@ -138,7 +143,16 @@ async fn detail(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json
     let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
     let check = app.db.latest_improvement_check(&id)?;
     let proposal = app.db.latest_improvement_proposal(&id)?;
-    Ok(Json(json!({"task":task,"check":check,"proposal":proposal})))
+    let test_profile = task_directory(&app, &task.directory).and_then(|directory| {
+        improvement_profiles::resolve(&directory, task.test_profile.as_deref())
+    });
+    let (test, test_error) = match test_profile {
+        Ok(profile) => (Some(profile.profile()), None),
+        Err(error) => (None, Some(error.1)),
+    };
+    Ok(Json(
+        json!({"task":task,"check":check,"proposal":proposal,"test":test,"test_error":test_error}),
+    ))
 }
 
 pub(super) fn task_directory(app: &App, directory: &str) -> Api<PathBuf> {
@@ -153,31 +167,6 @@ pub(super) fn task_directory(app: &App, directory: &str) -> Api<PathBuf> {
         return Err(conflict("La copia de trabajo cambió de ubicación."));
     }
     Ok(directory)
-}
-
-fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
-    let directory = task_directory(app, directory)?;
-    test_manifest(&directory)?;
-    Ok(directory)
-}
-
-pub(super) fn test_manifest(directory: &FilePath) -> Api<&'static str> {
-    ["rust-mvp/Cargo.toml", "Cargo.toml"]
-        .into_iter()
-        .find(|path| check_manifest(directory, path).is_ok())
-        .ok_or_else(|| bad("La copia necesita Cargo.toml en la raíz o en rust-mvp."))
-}
-
-fn check_manifest(directory: &FilePath, relative: &str) -> Api<()> {
-    let name = directory
-        .to_str()
-        .ok_or_else(|| bad("La ruta de la copia no es UTF-8."))?;
-    let manifest = editor::resolve(name, relative)
-        .map_err(|_| bad("La copia necesita un manifiesto Cargo.toml para correr este perfil."))?;
-    if !manifest.is_file() {
-        return Err(bad("El manifiesto de pruebas no es un archivo."));
-    }
-    Ok(())
 }
 
 fn check_target(app: &App, task: &ImprovementTask) -> Api<PathBuf> {
@@ -208,8 +197,13 @@ fn check_target(app: &App, task: &ImprovementTask) -> Api<PathBuf> {
 async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<Value>> {
     require_live(&app)?;
     let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
-    let directory = check_directory(&app, &task.directory)?;
-    let target = check_target(&app, &task)?;
+    let directory = task_directory(&app, &task.directory)?;
+    let profile = improvement_profiles::resolve(&directory, task.test_profile.as_deref())?;
+    let target = if matches!(profile, TestCommand::Cargo(_)) {
+        check_target(&app, &task)?
+    } else {
+        PathBuf::new()
+    };
     let _operation = APPLY.lock().await;
     if app
         .db
@@ -223,7 +217,7 @@ async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<
     let (check, cancellation) = reserve_check(&app, id, None)?;
     let result = json!({"id":check});
     tokio::spawn(async move {
-        let state = run_check(&app, &check, &directory, &target, cancellation).await;
+        let state = run_check(&app, &check, &directory, &target, profile, cancellation).await;
         finish_check(&app, &check, state);
     });
     Ok(Json(result))
@@ -297,13 +291,23 @@ async fn preview_test(
     if proposal.state != "pending" || proposal.id != request.proposal {
         return Err(conflict("La propuesta abierta cambió."));
     }
-    check_directory(&app, &task.directory)?;
+    let directory = task_directory(&app, &task.directory)?;
+    let profile = improvement_profiles::resolve(&directory, task.test_profile.as_deref())?;
     verify_branch(&task).await?;
     let revision = clean_revision(FilePath::new(&task.directory)).await?;
     let (check, cancellation) = reserve_check(&app, id, Some((&proposal.id, &revision, None)))?;
     let result = json!({"id":check});
     tokio::spawn(async move {
-        let state = run_preview(&app, &check, &task, proposal, &revision, cancellation).await;
+        let state = run_preview(
+            &app,
+            &check,
+            &task,
+            proposal,
+            &revision,
+            profile,
+            cancellation,
+        )
+        .await;
         finish_check(&app, &check, state);
     });
     Ok(Json(result))
@@ -406,6 +410,7 @@ async fn run_preview(
     task: &ImprovementTask,
     proposal: ImprovementProposal,
     revision: &str,
+    profile: TestCommand,
     cancellation: CancellationToken,
 ) -> &'static str {
     let outcome: Api<&'static str> = async {
@@ -424,7 +429,6 @@ async fn run_preview(
             _ = cancellation.cancelled() => return Ok("cancelled"),
             prepared = prepare_preview(source, &directory, &hooks, revision) => prepared?,
         };
-        test_manifest(&directory)?;
         let patch_directory = directory
             .to_str()
             .ok_or_else(|| bad("La copia temporal no es UTF-8."))?
@@ -442,6 +446,7 @@ async fn run_preview(
             check,
             &directory,
             &scratch.path().join("target"),
+            profile,
             cancellation,
         )
         .await)
@@ -483,18 +488,13 @@ async fn run_check(
     check: &str,
     directory: &FilePath,
     target: &FilePath,
+    profile: TestCommand,
     cancellation: CancellationToken,
 ) -> &'static str {
-    let Ok(manifest) = test_manifest(directory) else {
-        let _ = app
-            .db
-            .append_improvement_output(check, b"No se encontro Cargo.toml.", false);
-        return "failed";
-    };
-    cargo_test(
+    run_test(
         directory,
         target,
-        manifest,
+        profile,
         cancellation,
         |bytes, clipped| {
             app.db
@@ -505,19 +505,23 @@ async fn run_check(
     .await
 }
 
-pub(super) async fn cargo_test(
+pub(super) async fn run_test(
     directory: &FilePath,
     target: &FilePath,
-    manifest: &str,
+    profile: TestCommand,
     cancellation: CancellationToken,
     mut output: impl FnMut(&[u8], bool) -> bool,
 ) -> &'static str {
-    let mut command = Command::new("cargo");
+    if cancellation.is_cancelled() {
+        return "cancelled";
+    }
+    if let Err(error) = profile.validate(directory) {
+        output(error.1.as_bytes(), false);
+        return "failed";
+    }
+    let mut command = profile.command(target);
     command
-        .args(["test", "--locked", "--manifest-path", manifest])
         .current_dir(directory)
-        .env("CARGO_TERM_COLOR", "never")
-        .env("CARGO_TARGET_DIR", target)
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENCODE_SERVER_PASSWORD")
         .env_remove("ORQUESTOR_PARENT_TOKEN")
@@ -536,7 +540,11 @@ pub(super) async fn cargo_test(
     }
     let Ok(mut child) = command.spawn() else {
         output(
-            "No se pudo abrir Cargo. Revisá que Rust y Cargo estén disponibles.\n".as_bytes(),
+            format!(
+                "No se pudo iniciar {}. Revisá que esté instalado y disponible para el motor.\n",
+                profile.label()
+            )
+            .as_bytes(),
             false,
         );
         return "failed";

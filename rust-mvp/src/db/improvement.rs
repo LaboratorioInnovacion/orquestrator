@@ -14,6 +14,7 @@ pub struct ImprovementTask {
     pub created_at: String,
     pub check_state: Option<String>,
     pub session_id: Option<String>,
+    pub test_profile: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -31,7 +32,8 @@ pub struct ImprovementCheck {
 
 const TASK_QUERY: &str = "SELECT id,repository,objective,acceptance,directory,branch,base_commit,created_at,
     (SELECT state FROM improvement_checks WHERE task=improvement_tasks.id ORDER BY rowid DESC LIMIT 1),
-    (SELECT session FROM improvement_chats WHERE task=improvement_tasks.id)
+    (SELECT session FROM improvement_chats WHERE task=improvement_tasks.id),
+    (SELECT profile FROM improvement_test_profiles WHERE task=improvement_tasks.id)
     FROM improvement_tasks";
 
 fn task_row(row: &Row<'_>) -> Result<ImprovementTask> {
@@ -46,6 +48,7 @@ fn task_row(row: &Row<'_>) -> Result<ImprovementTask> {
         created_at: row.get(7)?,
         check_state: row.get(8)?,
         session_id: row.get(9)?,
+        test_profile: row.get(10)?,
     })
 }
 
@@ -83,6 +86,12 @@ impl Db {
             tx.execute(
                 "INSERT INTO improvement_chats(task,session) VALUES(?1,?2)",
                 params![task.id, session],
+            )?;
+        }
+        if let Some(profile) = &task.test_profile {
+            tx.execute(
+                "INSERT INTO improvement_test_profiles(task,profile) VALUES(?1,?2)",
+                params![task.id, profile],
             )?;
         }
         tx.commit()
