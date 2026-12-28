@@ -107,16 +107,22 @@ $('show-servers').onclick = () => {
   $('show-servers').setAttribute('aria-pressed','true');
   void servers.show();
 };
-function showWorkbench() {
+function showWorkbench(chat, objective) {
   projects.hide();
   servers.hide();
   $('workspace').hidden = true;
   for (const name of ['chat','projects','servers','workbench']) {
     $('show-' + name).setAttribute('aria-pressed', String(name === 'workbench'));
   }
-  workbench.show();
+  workbench.show(chat, objective);
 }
-$('show-workbench').onclick = showWorkbench;
+$('show-workbench').onclick = () => showWorkbench();
+$('chat-improvements').onclick = () => {
+  if (session && !sessionServer) {
+    const objective = $('prompt').value.trim().slice(0, 1200);
+    showWorkbench(session, objective);
+  }
+};
 $('chat-terminal-open').onclick = () => {
   const selected = session;
   const view = generation;
@@ -138,6 +144,7 @@ function syncButtons() {
   const sshRequest = !images.count() && (chatServer.isPatchRequest(text) || chatServer.isCloneRequest(text));
   $('send').disabled = loading || sending || !!currentRun || (!sshRequest && (linking || !activeSettings?.selected));
   $('cancel').hidden = !currentRun;
+  $('chat-improvements').hidden = !session || !!sessionServer || activeSettings?.demo !== false;
   images.lock(sending);
 }
 
@@ -175,8 +182,16 @@ function showDevice(link, diagnostic) {
   $('code').textContent = link.state === 'waiting' ? link.code : '';
   const busy = ['starting','waiting'].includes(link.state);
   $('link').disabled = busy || !!currentRun;
+  const backup = activeSettings.backup;
+  $('codex-backup').hidden = !backup;
+  $('link-backup').disabled = busy || !!currentRun;
+  $('link-backup').textContent = backup?.connected ? 'Cambiar cuenta de reserva' : 'Vincular cuenta de reserva';
+  $('backup-status').textContent = backup?.active ? 'La cuenta de reserva está en uso.'
+    : backup?.connected ? 'Reserva vinculada. Se usa si Codex informa que la principal agotó su cuota.'
+    : 'Vinculá otra cuenta de Codex para usarla como reserva.';
   $('link').textContent = activeSettings.connected ? 'Cambiar cuenta de Codex' : 'Vincular Codex';
-  $('device-status').textContent = link.state === 'waiting' ? 'Abrí la página de OpenAI y elegí la cuenta que querés autorizar. Podés usar una ventana privada.'
+  $('device-status').textContent = link.state === 'waiting'
+    ? (activeSettings.link_backup ? 'Autorizá tu cuenta de reserva en OpenAI. Podés usar una ventana privada.' : 'Autorizá tu cuenta principal en OpenAI.')
     : link.state === 'starting' ? 'Solicitando código…'
     : link.state === 'failed' ? link.message
     : diagnostic ?? (activeSettings.connected
@@ -431,6 +446,9 @@ function watch(id, content, view) {
       if (view === generation && currentRun === id) {
         currentRun = undefined;
         syncButtons();
+        if (activeSettings?.backup && !['starting','waiting'].includes(activeSettings.link.state)) {
+          void settings().catch(() => {});
+        }
       }
     });
 }
@@ -497,17 +515,30 @@ $('create').onsubmit = async event => {
 };
 
 $('refresh').onclick = () => void settings().catch(error => note(error.message));
-$('link').onclick = async () => {
+async function startDevice(backup) {
   const owner = token;
   const version = ++settingsVersion;
   $('link').disabled = true;
+  $('link-backup').disabled = true;
   try {
-    const link = await api('/codex/device', {});
-    if (owner === token && version === settingsVersion) showDevice(link);
+    const link = await api(backup ? '/codex/backup/device' : '/codex/device', {});
+    if (owner === token && version === settingsVersion) {
+      activeSettings.link_backup = backup;
+      showDevice(link);
+    }
   } catch (error) {
-    if (owner === token && version === settingsVersion) { note(error.message); $('link').disabled = false; }
+    if (owner === token && version === settingsVersion) {
+      note(error.message);
+      await settings().catch(() => {
+        $('link').disabled = false;
+        $('link-backup').disabled = false;
+      });
+    }
   }
-};
+}
+
+$('link').onclick = () => void startDevice(false);
+$('link-backup').onclick = () => void startDevice(true);
 $('model-form').onsubmit = async event => {
   event.preventDefault();
   try {

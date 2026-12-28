@@ -10,7 +10,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -53,6 +53,7 @@ struct Entry {
     repository: String,
     objective: String,
     acceptance: String,
+    session_id: Option<String>,
 }
 
 pub(super) fn routes() -> Router<Arc<App>> {
@@ -71,9 +72,17 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/workbench/improvements/{id}/cancel-test", post(cancel))
 }
 
-async fn list(State(app): State<Arc<App>>) -> Api<Json<Vec<ImprovementTask>>> {
+#[derive(Deserialize)]
+struct TaskFilter {
+    session: Option<String>,
+}
+
+async fn list(
+    State(app): State<Arc<App>>,
+    Query(filter): Query<TaskFilter>,
+) -> Api<Json<Vec<ImprovementTask>>> {
     require_live(&app)?;
-    Ok(Json(app.db.improvement_tasks()?))
+    Ok(Json(app.db.improvement_tasks(filter.session.as_deref())?))
 }
 
 async fn create(
@@ -92,6 +101,11 @@ async fn create(
             "Completá el objetivo y el criterio de aceptación de la tarea.",
         ));
     }
+    if let Some(session) = input.session_id.as_deref()
+        && !app.db.exists(session)?
+    {
+        return Err(missing());
+    }
     let copy = git_actions::prepare_worktree(&app, repository).await?;
     let task = ImprovementTask {
         id: Uuid::new_v4().to_string(),
@@ -103,6 +117,7 @@ async fn create(
         base_commit: copy.base_commit,
         created_at: String::new(),
         check_state: None,
+        session_id: input.session_id,
     };
     app.db.add_improvement(&task)?;
     Ok(Json(

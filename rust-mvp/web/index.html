@@ -120,6 +120,10 @@
             <button id="copy-code" type="button" class="secondary">Copiar código</button>
             <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Abrir OpenAI</a></div>
           <p id="device-status" role="status"></p>
+          <div id="codex-backup" hidden>
+            <button id="link-backup" type="button" class="secondary">Vincular cuenta de reserva</button>
+            <p id="backup-status" role="status"></p>
+          </div>
           <form id="model-form" hidden><label for="model">Modelo para el chat</label><div class="actions"><select id="model" required></select><button>Usar modelo</button></div></form>
         </details>
         <div class="chat-sidebar-actions">
@@ -213,6 +217,7 @@
             <div class="compose-tools">
               <input id="image-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
               <button id="image-add" type="button" class="secondary">Adjuntar imagen</button>
+              <button id="chat-improvements" type="button" class="secondary" hidden>Mejoras del chat</button>
               <button id="composer-model" type="button" class="secondary" hidden></button>
               <button id="cancel" class="secondary" type="button" hidden>Cancelar</button>
               <button id="send" type="submit">Enviar</button>
@@ -238,6 +243,7 @@
       <p id="workbench-directory-status" role="status" hidden></p>
       <details class="workbench-git" id="improvement-panel">
         <summary>Cola de mejoras</summary>
+        <button id="improvement-back-chat" type="button" class="secondary" hidden>Volver al chat</button>
         <form id="improvement-form">
           <label for="improvement-repo">Repositorio local</label>
           <input id="improvement-repo" required placeholder="Ruta absoluta del repositorio" autocomplete="off">

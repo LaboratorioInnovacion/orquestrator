@@ -6,7 +6,7 @@ const states = {
   interrupted:'Interrumpidas al reiniciar el motor',
 };
 
-export function setupImprovements(api, {source, open, hasDraft}) {
+export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   const panel = $('improvement-panel');
   const form = $('improvement-form');
   const repo = $('improvement-repo');
@@ -29,6 +29,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   const diffs = $('improvement-proposal-diffs');
   const log = $('improvement-log');
   let visible = false;
+  let linkedChat;
   let pending = false;
   let active;
   let timer;
@@ -161,7 +162,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     const ticket = ++epoch;
     clearTimeout(timer);
     if (!visible || !panel.open) return;
-    const tasks = await api(base);
+    const tasks = await api(linkedChat ? base + '?session=' + encodeURIComponent(linkedChat) : base);
     if (!visible || ticket !== epoch) return;
     list.replaceChildren(...tasks.map(task => new Option(task.objective, task.id)));
     if (tasks.some(task => task.id === id)) list.value = id;
@@ -196,6 +197,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
         repository:repo.value.trim(),
         objective:$('improvement-objective').value.trim(),
         acceptance:$('improvement-acceptance').value.trim(),
+        session_id:linkedChat,
       });
       if (!visible || ticket !== epoch) return;
       $('improvement-objective').value = '';
@@ -308,6 +310,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   $('improvement-approve-test').onclick = () => review(true, true);
   $('improvement-discard').onclick = () => review(false, false);
 
+  $('improvement-back-chat').onclick = goChat;
   panel.addEventListener('toggle', () => {
     if (!panel.open) {
       epoch++;
@@ -319,10 +322,21 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   });
 
   return {
-    show() {
+    show(chat, objective) {
       visible = true;
+      if (linkedChat !== chat) {
+        linkedChat = chat;
+        $('improvement-objective').value = '';
+        $('improvement-acceptance').value = '';
+        list.replaceChildren();
+        detail.hidden = true;
+        active = undefined;
+      }
+      $('improvement-back-chat').hidden = !linkedChat;
       if (!repo.value) repo.value = source();
-      if (panel.open) void load().catch(report);
+      if (objective) $('improvement-objective').value = objective;
+      if (linkedChat && !panel.open) panel.open = true;
+      else if (panel.open) void load().catch(report);
     },
     hide() {
       visible = false;
@@ -331,6 +345,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     },
     reset() {
       form.reset();
+      linkedChat = undefined;
       proposalForm.reset();
       consent.checked = false;
       clearSuggestions();

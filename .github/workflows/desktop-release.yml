@@ -122,6 +122,28 @@ jobs:
           done
           cat "$RUNNER_TEMP/orq-appimage.log"
           exit 1
+      - name: Empaquetar y probar servidor sin escritorio
+        timeout-minutes: 4
+        run: |
+          install -m 755 orquestrator-servidor desktop/package-sidecars/
+          mkdir -p desktop-release-linux
+          tar -czf desktop-release-linux/orquestrator-server-linux-x64.tar.gz \
+            -C desktop/package-sidecars orquestrator-servidor orquestrator-rust opencode OPENCODE-LICENSE.txt
+          test_dir=$(mktemp -d)
+          tar -xzf desktop-release-linux/orquestrator-server-linux-x64.tar.gz -C "$test_dir"
+          "$test_dir/orquestrator-servidor" --port 0 --data "$test_dir/data" > "$test_dir/log" 2>&1 &
+          launcher=$!
+          trap 'kill "$launcher" 2>/dev/null || true; wait "$launcher" || true; rm -rf "$test_dir"' EXIT
+          for attempt in {1..60}; do
+            addr=$(sed -n 's/^Panel: //p' "$test_dir/log" | head -1)
+            if [[ -n $addr ]] && curl --silent --fail "$addr/health" | grep -q '"status":"alive"'; then
+              exit 0
+            fi
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$test_dir/log" | sed '/Token del panel:/d'
+          exit 1
       - uses: actions/upload-artifact@v4
         if: github.ref_type == 'tag'
         with:

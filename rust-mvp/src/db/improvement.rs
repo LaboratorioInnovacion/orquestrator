@@ -13,6 +13,7 @@ pub struct ImprovementTask {
     pub base_commit: String,
     pub created_at: String,
     pub check_state: Option<String>,
+    pub session_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -29,7 +30,8 @@ pub struct ImprovementCheck {
 }
 
 const TASK_QUERY: &str = "SELECT id,repository,objective,acceptance,directory,branch,base_commit,created_at,
-    (SELECT state FROM improvement_checks WHERE task=improvement_tasks.id ORDER BY rowid DESC LIMIT 1)
+    (SELECT state FROM improvement_checks WHERE task=improvement_tasks.id ORDER BY rowid DESC LIMIT 1),
+    (SELECT session FROM improvement_chats WHERE task=improvement_tasks.id)
     FROM improvement_tasks";
 
 fn task_row(row: &Row<'_>) -> Result<ImprovementTask> {
@@ -43,16 +45,21 @@ fn task_row(row: &Row<'_>) -> Result<ImprovementTask> {
         base_commit: row.get(6)?,
         created_at: row.get(7)?,
         check_state: row.get(8)?,
+        session_id: row.get(9)?,
     })
 }
 
 impl Db {
-    pub fn improvement_tasks(&self) -> Result<Vec<ImprovementTask>> {
+    pub fn improvement_tasks(&self, session: Option<&str>) -> Result<Vec<ImprovementTask>> {
         self.0
             .lock()
             .unwrap()
-            .prepare(&format!("{TASK_QUERY} ORDER BY rowid DESC LIMIT 100"))?
-            .query_map([], task_row)?
+            .prepare(&format!(
+                "{TASK_QUERY} WHERE ?1 IS NULL OR EXISTS
+                (SELECT 1 FROM improvement_chats WHERE task=improvement_tasks.id AND session=?1)
+                ORDER BY rowid DESC LIMIT 100"
+            ))?
+            .query_map([session], task_row)?
             .collect()
     }
 
@@ -65,12 +72,20 @@ impl Db {
     }
 
     pub fn add_improvement(&self, task: &ImprovementTask) -> Result<()> {
-        self.0.lock().unwrap().execute(
+        let mut connection = self.0.lock().unwrap();
+        let tx = connection.transaction()?;
+        tx.execute(
             "INSERT INTO improvement_tasks(id,repository,objective,acceptance,directory,branch,base_commit)
              VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![task.id,task.repository,task.objective,task.acceptance,task.directory,task.branch,task.base_commit],
         )?;
-        Ok(())
+        if let Some(session) = &task.session_id {
+            tx.execute(
+                "INSERT INTO improvement_chats(task,session) VALUES(?1,?2)",
+                params![task.id, session],
+            )?;
+        }
+        tx.commit()
     }
 
     pub fn latest_improvement_check(&self, task: &str) -> Result<Option<ImprovementCheck>> {

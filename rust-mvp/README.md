@@ -178,3 +178,12 @@ cargo tauri build --config tauri.lan-windows.conf.json
 ```
 
 Serví en la LAN el instalador NSIS firmado y el manifiesto estático de Tauri con la versión y la firma del archivo. Para Linux, iniciá desde una AppImage y serví el paquete firmado con su manifiesto y la clave pública configurada para tu red. [Formato, firma y publicación de actualizaciones en Tauri](https://v2.tauri.app/plugin/updater/)
+
+
+## Ejecutar en un VPS Linux x86_64
+
+Extraé `orquestrator-server-linux-x64.tar.gz` de la versión publicada en una carpeta de tu usuario y ejecutá `./orquestrator-servidor`. Incluye el daemon y OpenCode, sin dependencias de escritorio. Instalá Git y Cargo si vas a usar el agente para programar. El servicio escucha en **127.0.0.1:3300**. Abrí un túnel SSH desde tu equipo con `ssh -N -L 3300:127.0.0.1:3300 usuario@servidor`, entrá en `http://127.0.0.1:3300/desktop` y usá el token que imprimió el daemon.
+
+En **Conexión con Codex**, vinculá la cuenta principal y luego **Vincular cuenta de reserva**. Autorizá cada código en la cuenta correspondiente. El servidor mantiene los perfiles de OpenCode por separado. Si Codex informa explícitamente que la principal agotó su cuota, Orquestrator reintenta la operación con la reserva cuando tiene el mismo modelo. Reconsulta la principal después de 15 minutos. Si ambas agotan su cuota, la operación termina con ese estado y el chat conserva su historial.
+
+Para trabajar sobre Orquestrator, abrí un chat local en el VPS y pulsá **Mejoras del chat**. Indicá el checkout de Orquestrator, el objetivo y el criterio de aceptación. Al autorizar el agente local, este puede investigar, editar y probar una propuesta Rust en una copia temporal. Volvé al chat para seguir conversando o abrí las tareas del mismo chat más tarde. Revisá la propuesta y aplicala a la copia de la tarea cuando esté lista.

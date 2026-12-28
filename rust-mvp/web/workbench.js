@@ -24,6 +24,7 @@ export function setupWorkbench(api) {
   const improvements = setupImprovements(api, {
     source: () => directory.value.trim(),
     hasDraft: editor.hasDraft,
+    goChat: () => $('show-chat').click(),
     open: (path, showChanges) => {
       if (!editor.openRoot(path)) return;
       editorScope = undefined;
@@ -217,8 +218,8 @@ export function setupWorkbench(api) {
     new ResizeObserver(() => resize()).observe(screen);
   }
 
-  function show() {
-    improvements.show();
+  function show(chat, objective) {
+    improvements.show(chat, objective);
     section.hidden = false;
     ensureTerminal();
     resize(false);

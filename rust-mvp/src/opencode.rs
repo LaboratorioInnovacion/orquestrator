@@ -4,10 +4,16 @@ use futures_util::{StreamExt, pin_mut};
 use reqwest::{Client, Method, RequestBuilder, Url};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use tokio_util::sync::CancellationToken;
 
 pub const DEVICE_URL: &str = "https://auth.openai.com/codex/device";
+const QUOTA_EXHAUSTED: &str = "Codex informó que se agotó la cuota de esta cuenta.";
+const PRIMARY_RECHECK: Duration = Duration::from_secs(15 * 60);
 const UNAVAILABLE: &str = "OpenCode no respondió. Revisá que su servidor esté iniciado.";
 
 #[derive(Clone)]
@@ -15,6 +21,8 @@ pub struct OpenCode {
     client: Client,
     base: Url,
     password: Option<String>,
+    backup: Option<Arc<Self>>,
+    retry_primary_at: Arc<Mutex<Option<Instant>>>,
 }
 
 #[derive(Serialize)]
@@ -47,7 +55,29 @@ impl OpenCode {
             client,
             base: url,
             password,
+            backup: None,
+            retry_primary_at: Arc::default(),
         })
+    }
+
+    pub fn with_backup(mut self, backup: Self) -> Self {
+        self.backup = Some(Arc::new(backup));
+        self
+    }
+
+    pub fn backup(&self) -> Option<&Self> {
+        self.backup.as_deref()
+    }
+
+    pub fn using_backup(&self) -> bool {
+        self.retry_primary_at
+            .lock()
+            .unwrap()
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    pub fn reset_primary(&self) {
+        self.retry_primary_at.lock().unwrap().take();
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -196,6 +226,60 @@ impl OpenCode {
         cancellation: CancellationToken,
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<String, &'static str> {
+        let mut emitted = false;
+        let primary = if !self.using_backup() {
+            let result = self
+                .complete_once(model, history, images, cancellation.clone(), &mut |text| {
+                    emitted |= !text.is_empty();
+                    emit(text)
+                })
+                .await;
+            match result {
+                Err(QUOTA_EXHAUSTED) if !emitted && self.backup.is_some() => true,
+                result => return result,
+            }
+        } else {
+            false
+        };
+        let backup = self.backup().ok_or(QUOTA_EXHAUSTED)?;
+        let eligible = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err("Solicitud cancelada."),
+            models = backup.models() => models.is_ok_and(|(connected, models)| {
+                connected && models.iter().any(|entry| entry.id == model && (images.is_empty() || entry.accepts_images))
+            }),
+        };
+        if !eligible {
+            return Err(
+                "La cuenta principal agotó su cuota. Vinculá una cuenta de reserva con el mismo modelo.",
+            );
+        }
+        if primary {
+            *self.retry_primary_at.lock().unwrap() = Some(Instant::now() + PRIMARY_RECHECK);
+        }
+        backup
+            .complete_once(model, history, images, cancellation, &mut emit)
+            .await
+            .map_err(|error| {
+                if error == QUOTA_EXHAUSTED {
+                    "Ambas cuentas de Codex agotaron su cuota. Volvé a intentar cuando se renueve."
+                } else {
+                    error
+                }
+            })
+    }
+
+    async fn complete_once(
+        &self,
+        model: &str,
+        history: &[Value],
+        images: &[Image],
+        cancellation: CancellationToken,
+        emit: &mut impl FnMut(&str) -> bool,
+    ) -> Result<String, &'static str> {
+        if cancellation.is_cancelled() {
+            return Err("Solicitud cancelada.");
+        }
         let permissions = json!([{"permission":"*","pattern":"*","action":"deny"}]);
         let session = self
             .json(
@@ -217,7 +301,7 @@ impl OpenCode {
                 .await;
             return Err("OpenCode no confirmó que sus herramientas estén deshabilitadas.");
         }
-        let request = self.prompt(id, model, history, images, &mut emit);
+        let request = self.prompt(id, model, history, images, emit);
         let outcome = tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err("Solicitud cancelada."),
@@ -274,6 +358,9 @@ impl OpenCode {
                         let Ok(event) = serde_json::from_str::<Value>(&event.data) else {continue};
                         let part = &event["properties"];
                         if part["sessionID"] != id {continue}
+                        if event["type"] == "session.error" && is_quota_exhausted(&part["error"]) {
+                            return Err(QUOTA_EXHAUSTED);
+                        }
                         if event["type"] == "message.part.updated" && ordinary_text(&part["part"]) {
                             if let Some(part_id) = part["part"]["id"].as_str() { text_parts.insert(part_id.to_owned()); }
                         } else if event["type"] == "message.part.delta" && part["field"] == "text"
@@ -290,6 +377,9 @@ impl OpenCode {
             request.await?
         };
         if !output["info"]["error"].is_null() {
+            if is_quota_exhausted(&output["info"]["error"]) {
+                return Err(QUOTA_EXHAUSTED);
+            }
             return Err(
                 "El modelo no pudo responder. Revisá la sesión de Codex y el modelo elegido.",
             );
@@ -312,6 +402,30 @@ impl OpenCode {
     }
 }
 
+fn is_quota_exhausted(error: &Value) -> bool {
+    // OpenCode wraps the upstream OpenAI error body in the AI SDK APIError.
+    let data = &error["data"];
+    if error["name"] != "APIError" || (!data["statusCode"].is_null() && data["statusCode"] != 429) {
+        return false;
+    }
+    let Some(body) = data["responseBody"].as_str() else {
+        return false;
+    };
+    let Ok(body) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    if data["statusCode"].is_null() && body["type"] != "error" {
+        return false;
+    }
+    let error = &body["error"];
+    ["code", "type"].into_iter().any(|key| {
+        matches!(
+            error[key].as_str(),
+            Some("usage_limit_reached" | "insufficient_quota")
+        )
+    })
+}
+
 fn ordinary_text(part: &Value) -> bool {
     part["type"] == "text" && part["synthetic"] != true && part["ignored"] != true
 }
@@ -321,4 +435,34 @@ pub fn valid_id(s: &str) -> bool {
         && s.len() <= 120
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_only_structured_cumulative_quota_errors() {
+        for (status, kind, code, expected) in [
+            (Some(429), "usage_limit_reached", "", true),
+            (Some(429), "", "insufficient_quota", true),
+            (None, "", "insufficient_quota", true),
+            (Some(429), "", "rate_limit_exceeded", false),
+            (Some(401), "usage_limit_reached", "", false),
+            (Some(403), "", "insufficient_quota", false),
+        ] {
+            assert_eq!(
+                is_quota_exhausted(&json!({
+                    "name":"APIError",
+                    "data":{
+                        "statusCode":status,
+                        "responseBody":json!({
+                            "type":"error", "error":{"type":kind,"code":code}
+                        }).to_string()
+                    }
+                })),
+                expected
+            );
+        }
+    }
 }

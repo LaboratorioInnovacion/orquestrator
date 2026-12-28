@@ -52,3 +52,9 @@ CREATE TABLE IF NOT EXISTS improvement_preview_checks (
 CREATE TABLE IF NOT EXISTS improvement_agent_checks (
     check_id TEXT PRIMARY KEY REFERENCES improvement_preview_checks(check_id)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS improvement_chats (
+    task TEXT PRIMARY KEY REFERENCES improvement_tasks(id),
+    session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS improvement_chats_by_session ON improvement_chats(session);
