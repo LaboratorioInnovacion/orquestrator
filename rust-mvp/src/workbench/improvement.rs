@@ -64,6 +64,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/workbench/improvements/{id}/preview-test",
             post(preview_test),
         )
+        .route(
+            "/workbench/improvements/{id}/agent",
+            post(super::improvement_agent::start),
+        )
         .route("/workbench/improvements/{id}/cancel-test", post(cancel))
 }
 
@@ -130,17 +134,23 @@ pub(super) fn task_directory(app: &App, directory: &str) -> Api<PathBuf> {
 
 fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
     let directory = task_directory(app, directory)?;
-    check_manifest(&directory)?;
+    test_manifest(&directory)?;
     Ok(directory)
 }
 
-fn check_manifest(directory: &FilePath) -> Api<()> {
+pub(super) fn test_manifest(directory: &FilePath) -> Api<&'static str> {
+    ["rust-mvp/Cargo.toml", "Cargo.toml"]
+        .into_iter()
+        .find(|path| check_manifest(directory, path).is_ok())
+        .ok_or_else(|| bad("La copia necesita Cargo.toml en la raíz o en rust-mvp."))
+}
+
+fn check_manifest(directory: &FilePath, relative: &str) -> Api<()> {
     let name = directory
         .to_str()
         .ok_or_else(|| bad("La ruta de la copia no es UTF-8."))?;
-    let manifest = editor::resolve(name, "rust-mvp/Cargo.toml").map_err(|_| {
-        bad("La copia necesita el manifiesto rust-mvp/Cargo.toml para correr este perfil.")
-    })?;
+    let manifest = editor::resolve(name, relative)
+        .map_err(|_| bad("La copia necesita un manifiesto Cargo.toml para correr este perfil."))?;
     if !manifest.is_file() {
         return Err(bad("El manifiesto de pruebas no es un archivo."));
     }
@@ -187,10 +197,10 @@ async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<
     Ok(Json(result))
 }
 
-fn reserve_check(
+pub(super) fn reserve_check(
     app: &App,
     task: String,
-    preview: Option<(&str, &str)>,
+    preview: Option<(&str, &str, bool)>,
 ) -> Api<(String, CancellationToken)> {
     let mut active = app.improvement_runner.0.lock().unwrap();
     if active.is_some() {
@@ -207,7 +217,7 @@ fn reserve_check(
     Ok((check, cancellation))
 }
 
-fn finish_check(app: &App, check: &str, state: &str) {
+pub(super) fn finish_check(app: &App, check: &str, state: &str) {
     if app.db.finish_improvement_check(check, state).is_err() {
         eprintln!("No se pudo guardar el resultado de la prueba de mejora.");
     }
@@ -240,7 +250,17 @@ async fn preview_test(
     }
     check_directory(&app, &task.directory)?;
     verify_branch(&task).await?;
-    let source = FilePath::new(&task.directory);
+    let revision = clean_revision(FilePath::new(&task.directory)).await?;
+    let (check, cancellation) = reserve_check(&app, id, Some((&proposal.id, &revision, false)))?;
+    let result = json!({"id":check});
+    tokio::spawn(async move {
+        let state = run_preview(&app, &check, &task, proposal, &revision, cancellation).await;
+        finish_check(&app, &check, state);
+    });
+    Ok(Json(result))
+}
+
+pub(super) async fn clean_revision(source: &FilePath) -> Api<String> {
     let mut git = preview_git(source);
     git.args([
         "status",
@@ -265,16 +285,10 @@ async fn preview_test(
             "Git no devolvió un commit válido para la prueba previa.",
         ));
     }
-    let (check, cancellation) = reserve_check(&app, id, Some((&proposal.id, &revision)))?;
-    let result = json!({"id":check});
-    tokio::spawn(async move {
-        let state = run_preview(&app, &check, &task, proposal, &revision, cancellation).await;
-        finish_check(&app, &check, state);
-    });
-    Ok(Json(result))
+    Ok(revision)
 }
 
-fn preview_git(path: &FilePath) -> Command {
+pub(super) fn preview_git(path: &FilePath) -> Command {
     let mut git = git_command(path);
     git.env_remove("GIT_DIR")
         .env_remove("GIT_COMMON_DIR")
@@ -283,7 +297,7 @@ fn preview_git(path: &FilePath) -> Command {
     git
 }
 
-async fn prepare_preview(
+pub(super) async fn prepare_preview(
     source: &FilePath,
     directory: &FilePath,
     hooks: &FilePath,
@@ -361,7 +375,7 @@ async fn run_preview(
             _ = cancellation.cancelled() => return Ok("cancelled"),
             prepared = prepare_preview(source, &directory, &hooks, revision) => prepared?,
         };
-        check_manifest(&directory)?;
+        test_manifest(&directory)?;
         let patch_directory = directory
             .to_str()
             .ok_or_else(|| bad("La copia temporal no es UTF-8."))?
@@ -422,9 +436,36 @@ async fn run_check(
     target: &FilePath,
     cancellation: CancellationToken,
 ) -> &'static str {
+    let Ok(manifest) = test_manifest(directory) else {
+        let _ = app
+            .db
+            .append_improvement_output(check, b"No se encontro Cargo.toml.", false);
+        return "failed";
+    };
+    cargo_test(
+        directory,
+        target,
+        manifest,
+        cancellation,
+        |bytes, clipped| {
+            app.db
+                .append_improvement_output(check, bytes, clipped)
+                .is_ok()
+        },
+    )
+    .await
+}
+
+pub(super) async fn cargo_test(
+    directory: &FilePath,
+    target: &FilePath,
+    manifest: &str,
+    cancellation: CancellationToken,
+    mut output: impl FnMut(&[u8], bool) -> bool,
+) -> &'static str {
     let mut command = Command::new("cargo");
     command
-        .args(["test", "--locked", "--manifest-path", "rust-mvp/Cargo.toml"])
+        .args(["test", "--locked", "--manifest-path", manifest])
         .current_dir(directory)
         .env("CARGO_TERM_COLOR", "never")
         .env("CARGO_TARGET_DIR", target)
@@ -445,8 +486,7 @@ async fn run_check(
         return "cancelled";
     }
     let Ok(mut child) = command.spawn() else {
-        let _ = app.db.append_improvement_output(
-            check,
+        output(
             "No se pudo abrir Cargo. Revisá que Rust y Cargo estén disponibles.\n".as_bytes(),
             false,
         );
@@ -492,12 +532,7 @@ async fn run_check(
         }
         let captured = count.min(remaining);
         let clipped = captured < count;
-        if (captured != 0 || (clipped && !truncated))
-            && app
-                .db
-                .append_improvement_output(check, &buffer[..captured], clipped)
-                .is_err()
-        {
+        if (captured != 0 || (clipped && !truncated)) && !output(&buffer[..captured], clipped) {
             break "failed";
         }
         truncated |= clipped;

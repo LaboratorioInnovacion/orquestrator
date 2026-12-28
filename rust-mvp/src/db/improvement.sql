@@ -48,3 +48,7 @@ CREATE TABLE IF NOT EXISTS improvement_preview_checks (
     proposal TEXT NOT NULL REFERENCES improvement_proposals(id),
     base_commit TEXT NOT NULL
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS improvement_agent_checks (
+    check_id TEXT PRIMARY KEY REFERENCES improvement_preview_checks(check_id)
+) STRICT;

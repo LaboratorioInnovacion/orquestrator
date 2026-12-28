@@ -134,9 +134,12 @@ class ModelFixture(BaseHTTPRequestHandler):
         if self.path == "/session":
             self.reply({"id": "fixture", "permission": data["permission"]})
         elif self.path == "/session/fixture/message":
-            prompt = json.loads(json.loads(data["parts"][0]["text"])[0]["content"])
+            history = json.loads(data["parts"][0]["text"])
+            prompt = json.loads(history[0]["content"])
             self.server.prompts.append(prompt)
-            if "files" in prompt:
+            if "protocol" in prompt:
+                reply = agent_reply(history, prompt)
+            elif "files" in prompt:
                 reply = {"summary": "Mejora y prueba", "changes": [
                     {"path": file["path"], "text": (file["text"] or "").rstrip("\n") + "\npropuesta\n"}
                     for file in prompt["files"]
@@ -335,6 +338,99 @@ def check_task_proposal(call, project):
     assert second.read_bytes() == "cobertura\r\n".encode()
 
 
+def agent_reply(history, prompt):
+    source = "rust-mvp/src/lib.rs"
+    regression = "rust-mvp/tests/addition.rs"
+    if "cancelar" in prompt["objective"]:
+        time.sleep(1)
+        return {"action": "list"}
+    actions = [
+        {"action": "search", "text": "sum_values"},
+        {"action": "read", "path": ".env"},
+        {"action": "edit", "path": source, "text": "unexpected"},
+        {"action": "read", "path": source},
+        {"action": "edit", "path": regression, "text":
+         "#[test] fn sum_regression() { assert_eq!(orq_preview::sum_values(5, 3), 8); }\n"},
+        {"action": "test"},
+        {"action": "edit", "path": source, "text":
+         "pub fn sum_values(a: i32, b: i32) -> i32 { a + b }\n"},
+        {"action": "finish", "summary": "Intento prematuro"},
+        {"action": "test"},
+        {"action": "finish", "summary": "Corregida la suma con una prueba de regresión."},
+    ]
+    step = (len(history) - 1) // 2
+    if step:
+        result = json.loads(history[-1]["content"])["action_result"]
+        if step == 1:
+            assert result["matches"][0]["path"] == source, result
+        if step in (2, 3, 8):
+            assert "error" in result, result
+        if step == 4:
+            assert "a - b" in result["text"], result
+        if step == 6:
+            assert result["status"] == "failed" and "sum_regression" in result["output"], result
+        if step == 9:
+            assert result["status"] == "passed" and "sum_regression" in result["output"], result
+    return actions[step]
+
+
+def check_local_agent(call, project):
+    crate = project / "rust-mvp"
+    source = crate / "src" / "lib.rs"
+    original = "pub fn sum_values(a: i32, b: i32) -> i32 { a - b }\n"
+    source.write_text(original, encoding="utf-8")
+    (crate / "tests").mkdir()
+    (crate / "tests" / "smoke.rs").write_text("#[test] fn smoke() {}\n", encoding="utf-8")
+    git = ["git", "-C", str(project)]
+    subprocess.run([*git, "add", "rust-mvp"], check=True)
+    subprocess.run([*git, "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture de suma"], check=True)
+
+    def new_task(objective):
+        task = call("/workbench/improvements", {"repository": str(project), "objective": objective,
+                                                "acceptance": "La prueba de suma debe pasar."})
+        return task, "/workbench/improvements/" + task["id"]
+
+    def wait(route):
+        for _ in range(600):
+            detail = call(route)
+            if detail["check"]["state"] != "running":
+                return detail
+            time.sleep(0.1)
+        raise AssertionError("local agent did not finish")
+
+    task, route = new_task("Investigar por qué sum_values calcula mal")
+    worktree = Path(task["directory"])
+    try:
+        call(route + "/agent", {"allow_cargo": False})
+    except HTTPError as error:
+        assert error.code == 400
+    else:
+        raise AssertionError("agent ran Cargo without permission")
+    run = call(route + "/agent", {"allow_cargo": True})
+    detail = wait(route)
+    proposal, check = detail["proposal"], detail["check"]
+    assert proposal["state"] == "pending" and check["state"] == "passed", detail
+    assert check["agent"] and check["proposal"] == run["id"] == proposal["id"]
+    assert check["base_commit"] == task["base_commit"]
+    assert "Resultado de Cargo: failed" in check["output"]
+    assert "Resultado de Cargo: passed" in check["output"]
+    assert len(proposal["changes"]) == 2
+    assert (worktree / "rust-mvp/src/lib.rs").read_text(encoding="utf-8") == original
+    assert not (worktree / "rust-mvp/tests/addition.rs").exists()
+    call(route + "/review", {"proposal": proposal["id"], "approve": True})
+    assert "a + b" in (worktree / "rust-mvp/src/lib.rs").read_text(encoding="utf-8")
+    assert (worktree / "rust-mvp/tests/addition.rs").is_file()
+    assert source.read_text(encoding="utf-8") == original
+    assert not (crate / "tests" / "addition.rs").exists()
+
+    _, other_route = new_task("Prueba para cancelar")
+    run = call(other_route + "/agent", {"allow_cargo": True})
+    call(other_route + "/cancel-test", {"check": run["check"]})
+    cancelled = wait(other_route)
+    assert cancelled["check"]["state"] == "cancelled", cancelled
+    assert cancelled["proposal"]["state"] == "failed", cancelled
+
+
 def check(executable):
     with Fixture(("127.0.0.1", 0), SshHandler) as ssh, tempfile.TemporaryDirectory(
         prefix="Orquestrator SSH "
@@ -395,6 +491,7 @@ def check(executable):
                         check_workspace(call, ssh, provider, server)
                     check_local_improvement(call, provider, ssh.project)
                     check_task_proposal(call, ssh.project)
+                    check_local_agent(call, ssh.project)
                     result = post(path, {"password": "incorrecta"})
                     assert result["last_test"] == "authentication", ("incorrect password", result["last_test"])
                     attempts = len(ssh.auth_attempts)

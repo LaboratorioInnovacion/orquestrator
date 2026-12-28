@@ -256,6 +256,10 @@ summary { cursor:pointer; }
 #improvement-panel p, #improvement-title { overflow-wrap: anywhere; }
 #improvement-log { max-height: 320px; overflow: auto; padding: 10px; background: #101817; border-radius: 4px; }
 
+#improvement-agent-controls { min-width: 0; border: 1px solid #43516d; border-radius: 8px; padding: 10px 12px; }
+.desktop #improvement-agent-controls { border-color: #484848; }
+#improvement-agent-controls label { margin-block: 4px 10px; display: flex; align-items: baseline; gap: 8px; }
+#improvement-agent-consent { flex: 0 0 auto; width: auto; margin: 0; accent-color: #75adf8; }
 #improvement-proposal-form { margin-block: 12px; }
 #improvement-proposal-diffs { margin-block: 12px; }
 #improvement-proposal-diffs summary { overflow-wrap: anywhere; }

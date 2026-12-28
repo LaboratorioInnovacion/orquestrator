@@ -25,6 +25,7 @@ pub struct ImprovementCheck {
     pub finished_at: Option<String>,
     pub proposal: Option<String>,
     pub base_commit: Option<String>,
+    pub agent: bool,
 }
 
 const TASK_QUERY: &str = "SELECT id,repository,objective,acceptance,directory,branch,base_commit,created_at,
@@ -77,8 +78,9 @@ impl Db {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT c.id,c.state,c.output,c.truncated,c.started_at,c.finished_at,p.proposal,p.base_commit
+                "SELECT c.id,c.state,c.output,c.truncated,c.started_at,c.finished_at,p.proposal,p.base_commit,a.check_id IS NOT NULL
              FROM improvement_checks c LEFT JOIN improvement_preview_checks p ON p.check_id=c.id
+             LEFT JOIN improvement_agent_checks a ON a.check_id=c.id
              WHERE c.task=?1 ORDER BY c.rowid DESC LIMIT 1",
                 [task],
                 |row| {
@@ -90,8 +92,9 @@ impl Db {
                         truncated: row.get(3)?,
                         started_at: row.get(4)?,
                         finished_at: row.get(5)?,
-                    proposal: row.get(6)?,
-                    base_commit: row.get(7)?,
+                        proposal: row.get(6)?,
+                        base_commit: row.get(7)?,
+                        agent: row.get(8)?,
                     })
                 },
             )
@@ -102,7 +105,7 @@ impl Db {
         &self,
         id: &str,
         task: &str,
-        preview: Option<(&str, &str)>,
+        preview: Option<(&str, &str, bool)>,
     ) -> Result<()> {
         let mut connection = self.0.lock().unwrap();
         let tx = connection.transaction()?;
@@ -110,18 +113,24 @@ impl Db {
             "INSERT INTO improvement_checks(id,task,state) VALUES(?1,?2,'running')",
             params![id, task],
         )?;
-        if let Some((proposal, base_commit)) = preview {
+        if let Some((proposal, base_commit, agent)) = preview {
             tx.execute(
                 "INSERT INTO improvement_preview_checks(check_id,proposal,base_commit) VALUES(?1,?2,?3)",
                 params![id, proposal, base_commit],
             )?;
+            if agent {
+                tx.execute(
+                    "INSERT INTO improvement_agent_checks(check_id) VALUES(?1)",
+                    [id],
+                )?;
+            }
         }
         tx.commit()
     }
 
     pub fn append_improvement_output(&self, id: &str, bytes: &[u8], truncated: bool) -> Result<()> {
         self.0.lock().unwrap().execute(
-            "UPDATE improvement_checks SET output=CAST(output||?2 AS BLOB), truncated=?3
+            "UPDATE improvement_checks SET output=CAST(output||?2 AS BLOB), truncated=truncated OR ?3
              WHERE id=?1 AND state='running'",
             params![id, bytes, truncated],
         )?;
@@ -138,7 +147,7 @@ impl Db {
     }
 }
 
-#[derive(Serialize, serde::Deserialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 pub struct ImprovementChange {
     pub path: String,
     pub revision: Option<String>,
@@ -174,6 +183,19 @@ impl Db {
                 })
             },
         ).optional()
+    }
+
+    pub fn improvement_agent_base(&self, proposal: &str) -> Result<Option<String>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT p.base_commit FROM improvement_preview_checks p
+             JOIN improvement_agent_checks a ON a.check_id=p.check_id WHERE p.proposal=?1",
+                [proposal],
+                |row| row.get(0),
+            )
+            .optional()
     }
 
     pub fn begin_improvement_proposal(&self, task: &str, id: &str) -> Result<bool> {

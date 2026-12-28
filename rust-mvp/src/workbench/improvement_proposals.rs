@@ -1,4 +1,8 @@
-use super::{editor, git_command, git_output, improvement::task_directory, require_live};
+use super::{
+    editor, git_command, git_output,
+    improvement::{clean_revision, task_directory},
+    require_live,
+};
 use crate::{
     Api, App, Provider, bad, conflict,
     db::improvement::{ImprovementChange, ImprovementTask},
@@ -51,14 +55,14 @@ struct ModelProposal {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ModelChange {
-    path: String,
-    text: String,
+pub(super) struct ModelChange {
+    pub(super) path: String,
+    pub(super) text: String,
 }
 
-struct Snapshot {
-    path: String,
-    original: Option<(Vec<u8>, editor::Document)>,
+pub(super) struct Snapshot {
+    pub(super) path: String,
+    pub(super) original: Option<(Vec<u8>, editor::Document)>,
 }
 
 pub(super) fn routes() -> Router<Arc<App>> {
@@ -133,32 +137,34 @@ async fn start(
             let _active = app.workspace_proposals.reserve(&app)?;
             let directory = task_directory(&app, &task.directory)?;
             verify_branch(&task).await?;
-            let directory = directory.into_os_string().into_string()
+            let directory = directory
+                .into_os_string()
+                .into_string()
                 .map_err(|_| bad("La ruta de la copia no es UTF-8."))?;
             let snapshots = editor::blocking(move || {
                 let mut resolved = HashSet::new();
                 let mut total = 0;
-                paths.into_iter().map(|(path, new)| {
-                    let file = if new { new_path(&directory, &path)? } else { editor::resolve(&directory, &path)? };
-                    if !resolved.insert(file.clone()) {
-                        return Err(bad("Las rutas deben apuntar a archivos distintos."));
-                    }
-                    let original = if new {
-                        None
-                    } else {
-                        let (raw, permissions) = editor::read(&file)?;
-                        let document = editor::document(&raw, &permissions)?;
-                        total += raw.len();
-                        if !document.writable || raw.len() > MAX_FILE_BYTES || total > MAX_CONTEXT_BYTES {
-                            return Err(bad("Usá archivos editables de hasta 12 KiB por archivo y 32 KiB en total."));
+                paths
+                    .into_iter()
+                    .map(|(path, new)| {
+                        let snapshot = snapshot(&directory, path, new)?;
+                        if let Some((raw, _)) = &snapshot.original {
+                            let file = editor::resolve(&directory, &snapshot.path)?;
+                            total += raw.len();
+                            if !resolved.insert(file) || total > MAX_CONTEXT_BYTES {
+                                return Err(bad(
+                                    "Usá archivos distintos con hasta 32 KiB en total.",
+                                ));
+                            }
                         }
-                        Some((raw, document))
-                    };
-                    Ok(Snapshot {path, original})
-                }).collect::<Api<Vec<_>>>()
-            }).await?;
+                        Ok(snapshot)
+                    })
+                    .collect::<Api<Vec<_>>>()
+            })
+            .await?;
             generate(&app, &client, &model, &task, snapshots).await
-        }.await;
+        }
+        .await;
         let record = match &result {
             Ok((summary, changes)) => Ok((summary.as_str(), changes.as_slice())),
             Err(error) => Err(error.1),
@@ -198,13 +204,7 @@ async fn generate(
         .complete(model, &history, &[], app.shutdown.child_token(), |_| true)
         .await
         .map_err(unavailable)?;
-    let answer = answer.trim();
-    let answer = answer
-        .strip_prefix("```json")
-        .and_then(|body| body.strip_suffix("```"))
-        .unwrap_or(answer)
-        .trim();
-    let proposed: ModelProposal = serde_json::from_str(answer)
+    let proposed: ModelProposal = serde_json::from_str(model_json(&answer))
         .map_err(|_| bad("Codex no devolvió una propuesta JSON válida."))?;
     let summary = proposed.summary.trim();
     if summary.is_empty()
@@ -216,10 +216,45 @@ async fn generate(
             "Codex devolvió una propuesta vacía o demasiado grande.",
         ));
     }
+    Ok((
+        summary.to_owned(),
+        build_changes(&snapshots, proposed.changes)?,
+    ))
+}
+
+pub(super) fn model_json(answer: &str) -> &str {
+    let answer = answer.trim();
+    answer
+        .strip_prefix("```json")
+        .and_then(|body| body.strip_suffix("```"))
+        .unwrap_or(answer)
+        .trim()
+}
+
+pub(super) fn snapshot(directory: &str, path: String, new: bool) -> Api<Snapshot> {
+    let original = if new {
+        new_path(directory, &path)?;
+        None
+    } else {
+        let file = editor::resolve(directory, &path)?;
+        let (raw, permissions) = editor::read(&file)?;
+        let document = editor::document(&raw, &permissions)?;
+        if !document.writable || raw.len() > MAX_FILE_BYTES {
+            return Err(bad("Usá archivos editables de hasta 12 KiB por archivo."));
+        }
+        Some((raw, document))
+    };
+    Ok(Snapshot { path, original })
+}
+
+pub(super) fn build_changes(
+    snapshots: &[Snapshot],
+    proposed: Vec<ModelChange>,
+) -> Api<Vec<ImprovementChange>> {
     let mut seen = HashSet::new();
     let mut total = 0;
     let mut changes = Vec::new();
-    for change in proposed.changes {
+    for change in proposed {
         let snapshot = snapshots
             .iter()
             .find(|entry| entry.path == change.path)
@@ -268,7 +303,7 @@ async fn generate(
             "Codex no propuso cambios en los archivos seleccionados.",
         ));
     }
-    Ok((summary.to_owned(), changes))
+    Ok(changes)
 }
 
 fn format_text(raw: &[u8], document: &editor::Document, text: &str) -> Vec<u8> {
@@ -393,8 +428,15 @@ async fn review(
     let task = tokio::spawn(async move {
         let _operation = operation;
         let result = async {
-            task_directory(&app, &task.directory)?;
+            let directory = task_directory(&app, &task.directory)?;
             verify_branch(&task).await?;
+            if let Some(base) = app.db.improvement_agent_base(&proposal.id)?
+                && clean_revision(&directory).await? != base
+            {
+                return Err(conflict(
+                    "La copia ya no está en el commit que probó el agente.",
+                ));
+            }
             editor::blocking(move || apply_changes(&task.directory, proposal.changes)).await
         }
         .await;

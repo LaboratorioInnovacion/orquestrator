@@ -102,7 +102,7 @@ impl Input {
     }
 }
 
-fn redact(text: &str, count: &mut usize) -> String {
+pub(crate) fn redact(text: &str, count: &mut usize) -> String {
     // Remove standalone credentials and multiline keys before replacing single-line assignments.
     let text = CREDENTIALS.replace_all(text, |_: &Captures<'_>| {
         *count += 1;

@@ -15,6 +15,8 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   const detail = $('improvement-detail');
   const test = $('improvement-test');
   const cancel = $('improvement-cancel');
+  const agent = $('improvement-agent');
+  const consent = $('improvement-agent-consent');
   const proposalForm = $('improvement-proposal-form');
   const fileInput = $('improvement-proposal-files');
   const newFilesInput = $('improvement-new-files');
@@ -43,8 +45,11 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     list.disabled = pending;
     test.disabled = pending || selectedCheck?.state === 'running';
     cancel.disabled = pending;
+    cancel.textContent = selectedCheck?.agent ? 'Detener agente' : 'Cancelar pruebas';
     const reviewing = proposal?.state === 'pending';
     $('improvement-propose').disabled = pending || reviewing || proposalBusy();
+    consent.disabled = pending || reviewing || proposalBusy() || selectedCheck?.state === 'running';
+    agent.disabled = consent.disabled || !consent.checked;
     suggest.disabled = $('improvement-propose').disabled;
     useSuggestions.disabled = suggest.disabled;
     useSuggestions.hidden = suggestionPaths.length === 0;
@@ -62,7 +67,8 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     if (renderedProposal === next?.id + ':' + next?.state) return;
     renderedProposal = next?.id + ':' + next?.state;
     const labels = {
-      generating: 'Generando propuesta con Codex…',
+      generating: selectedCheck?.agent && selectedCheck?.proposal === next?.id
+        ? 'El agente está trabajando en la copia temporal…' : 'Generando propuesta con Codex…',
       pending: 'Propuesta lista para revisar.',
       applying: 'Aplicando la propuesta…',
       applied: 'Propuesta aplicada en la copia de trabajo.',
@@ -105,6 +111,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
       clearSuggestions();
       suggestionTask = active.id;
       proposalForm.reset();
+      consent.checked = false;
     }
     selectedCheck = data.check;
     renderProposal(data.proposal);
@@ -112,11 +119,18 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     $('improvement-title').textContent = active.objective;
     $('improvement-criterion').textContent = 'Aceptación · ' + active.acceptance;
     $('improvement-copy').textContent = active.branch + ' · ' + active.base_commit.slice(0, 12) + ' · ' + active.directory;
-    const type = selectedCheck?.proposal
-      ? (selectedCheck.proposal === proposal?.id ? 'Prueba previa · ' : 'Prueba previa de otra propuesta · ')
-      : '';
+    const type = selectedCheck?.agent ? 'Agente local · '
+      : selectedCheck?.proposal
+        ? (selectedCheck.proposal === proposal?.id ? 'Prueba previa · ' : 'Prueba previa de otra propuesta · ')
+        : '';
     const baseCommit = selectedCheck?.base_commit ? ' · Commit ' + selectedCheck.base_commit.slice(0, 12) : '';
-    const checkLabel = selectedCheck ? type + states[selectedCheck.state] : 'Todavía sin pruebas';
+    const agentStates = {
+      running:'En ejecución', passed:'Propuesta probada', failed:'Terminó sin propuesta verificada',
+      cancelled:'Cancelado', timed_out:'Tiempo máximo alcanzado', interrupted:'Interrumpido al reiniciar el motor',
+    };
+    const checkLabel = selectedCheck
+      ? type + (selectedCheck.agent ? agentStates : states)[selectedCheck.state]
+      : 'Todavía sin pruebas';
     $('improvement-check-state').textContent = selectedCheck
       ? checkLabel + ' · ' + (selectedCheck.finished_at || selectedCheck.started_at) + ' UTC' + baseCommit
       : checkLabel;
@@ -203,6 +217,12 @@ export function setupImprovements(api, {source, open, hasDraft}) {
   $('improvement-diff').onclick = () => { if (active) open(active.directory, true); };
   test.onclick = () => void action(async ticket => {
     await api(taskURL() + '/test', {});
+    await refresh(ticket);
+  });
+  consent.onchange = sync;
+  agent.onclick = () => void action(async ticket => {
+    await api(taskURL() + '/agent', {allow_cargo: consent.checked});
+    consent.checked = false;
     await refresh(ticket);
   });
   cancel.onclick = () => void action(async ticket => {
@@ -312,6 +332,7 @@ export function setupImprovements(api, {source, open, hasDraft}) {
     reset() {
       form.reset();
       proposalForm.reset();
+      consent.checked = false;
       clearSuggestions();
       suggestionTask = undefined;
       renderProposal(undefined);
