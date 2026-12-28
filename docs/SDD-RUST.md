@@ -84,7 +84,9 @@ El SDD describe el producto y sus límites. El ciclo de mejora requiere una list
 
 **Cola de mejoras** registra en SQLite el objetivo, el criterio de aceptación, la revisión base y la copia de Git de cada tarea. El operador inicia el perfil fijo de Cargo desde el panel. El daemon conserva el resultado y la salida acotada de cada intento. Una ejecución interrumpida por un cierre inesperado se marca como interrumpida al iniciar de nuevo. La copia aísla los cambios de Git y el perfil ejecuta código de repositorios que el operador elige como confiables.
 
-La automatización posterior necesita toma de tareas, presupuestos y registro de revisiones y aprobaciones. Cada tarea terminará en una propuesta de varios archivos con diff, referencia revisada y resultado de las verificaciones. La integración y la publicación requerirán una decisión humana.
+El operador puede iniciar una propuesta de varios archivos desde una tarea. El daemon restringe el contexto de Codex a las rutas existentes seleccionadas, valida la respuesta estructurada y guarda el diff por archivo en SQLite. Al aprobar, comprueba todas las revisiones y aplica el conjunto con Git en la copia de la tarea. El operador puede iniciar Cargo desde esa misma aprobación. El estado, la fecha de revisión y el resultado de cada prueba quedan asociados a la tarea. Las aplicaciones interrumpidas requieren revisar el diff de la copia antes de volver a intentar.
+
+La automatización posterior necesita selección autónoma de tareas y archivos, propuestas que creen archivos nuevos, y presupuestos por ejecución. La integración mediante PR y la publicación requerirán una decisión humana.
 
 ## Cambio de cuenta de Codex
 

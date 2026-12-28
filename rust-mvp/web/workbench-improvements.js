@@ -6,7 +6,7 @@ const states = {
   interrupted:'Interrumpidas al reiniciar el motor',
 };
 
-export function setupImprovements(api, {source, open}) {
+export function setupImprovements(api, {source, open, hasDraft}) {
   const panel = $('improvement-panel');
   const form = $('improvement-form');
   const repo = $('improvement-repo');
@@ -15,6 +15,9 @@ export function setupImprovements(api, {source, open}) {
   const detail = $('improvement-detail');
   const test = $('improvement-test');
   const cancel = $('improvement-cancel');
+  const proposalForm = $('improvement-proposal-form');
+  const preview = $('improvement-proposal-preview');
+  const diffs = $('improvement-proposal-diffs');
   const log = $('improvement-log');
   let visible = false;
   let pending = false;
@@ -22,6 +25,8 @@ export function setupImprovements(api, {source, open}) {
   let timer;
   let epoch = 0;
   let selectedCheck;
+  let proposal;
+  let renderedProposal;
   const taskURL = () => base + '/' + encodeURIComponent(list.value);
 
   function sync() {
@@ -29,7 +34,51 @@ export function setupImprovements(api, {source, open}) {
     list.disabled = pending;
     test.disabled = pending || selectedCheck?.state === 'running';
     cancel.disabled = pending;
+    const reviewing = proposal?.state === 'pending';
+    $('improvement-propose').disabled = pending || reviewing || proposalBusy();
+    $('improvement-approve').disabled = pending || selectedCheck?.state === 'running';
+    $('improvement-approve-test').disabled = $('improvement-approve').disabled;
+    $('improvement-discard').disabled = pending;
     cancel.hidden = selectedCheck?.state !== 'running';
+  }
+
+  const proposalBusy = () => ['generating','applying'].includes(proposal?.state);
+
+  function renderProposal(next) {
+    proposal = next;
+    if (renderedProposal === next?.id + ':' + next?.state) return;
+    renderedProposal = next?.id + ':' + next?.state;
+    const labels = {
+      generating: 'Generando propuesta con Codex…',
+      pending: 'Propuesta lista para revisar.',
+      applying: 'Aplicando la propuesta…',
+      applied: 'Propuesta aplicada en la copia de trabajo.',
+      discarded: 'Propuesta descartada.',
+      failed: 'La propuesta falló.',
+      interrupted: 'La propuesta se interrumpió.',
+    };
+    $('improvement-proposal-state').textContent = next?.error || labels[next?.state] || '';
+    $('improvement-proposal-summary').textContent = next?.summary || '';
+    preview.hidden = next?.state !== 'pending' && next?.state !== 'applied';
+    $('improvement-approve').hidden = next?.state !== 'pending';
+    $('improvement-approve-test').hidden = next?.state !== 'pending';
+    $('improvement-discard').hidden = next?.state !== 'pending';
+    diffs.replaceChildren(...(next?.changes || []).map(change => {
+      const file = document.createElement('details');
+      file.open = true;
+      const title = document.createElement('summary');
+      title.textContent = change.path;
+      const diff = document.createElement('pre');
+      for (const line of change.diff.split('\n')) {
+        const row = document.createElement('span');
+        if (line.startsWith('+') && !line.startsWith('+++ ')) row.className = 'diff-added';
+        if (line.startsWith('-') && !line.startsWith('--- ')) row.className = 'diff-removed';
+        row.textContent = line + '\n';
+        diff.append(row);
+      }
+      file.append(title, diff);
+      return file;
+    }));
   }
 
   async function refresh(ticket) {
@@ -39,6 +88,7 @@ export function setupImprovements(api, {source, open}) {
     if (!visible || ticket !== epoch) return;
     active = data.task;
     selectedCheck = data.check;
+    renderProposal(data.proposal);
     detail.hidden = false;
     $('improvement-title').textContent = active.objective;
     $('improvement-criterion').textContent = 'Aceptación · ' + active.acceptance;
@@ -57,7 +107,7 @@ export function setupImprovements(api, {source, open}) {
       if (atBottom) log.scrollTop = log.scrollHeight;
     }
     sync();
-    if (selectedCheck?.state === 'running') {
+    if (selectedCheck?.state === 'running' || proposalBusy()) {
       timer = setTimeout(() => refresh(ticket).catch(error => {
         if (ticket !== epoch) return;
         status.textContent = error.message;
@@ -80,6 +130,7 @@ export function setupImprovements(api, {source, open}) {
     if (tasks.some(task => task.id === id)) list.value = id;
     active = undefined;
     selectedCheck = undefined;
+    renderProposal(undefined);
     detail.hidden = true;
     if (tasks.length) await refresh(ticket);
     else status.textContent = 'Todavía no hay tareas.';
@@ -120,6 +171,7 @@ export function setupImprovements(api, {source, open}) {
   list.onchange = () => {
     active = undefined;
     selectedCheck = undefined;
+    renderProposal(undefined);
     detail.hidden = true;
     status.textContent = '';
     void refresh(++epoch).catch(report);
@@ -134,6 +186,35 @@ export function setupImprovements(api, {source, open}) {
     await api(taskURL() + '/cancel-test', {check:selectedCheck.id});
     await refresh(ticket);
   });
+
+  proposalForm.onsubmit = event => {
+    event.preventDefault();
+    void action(async ticket => {
+      const files = $('improvement-proposal-files').value.split('\n').map(path => path.trim()).filter(Boolean);
+      await api(taskURL() + '/proposal', {files});
+      await refresh(ticket);
+    });
+  };
+  function review(approve, runTests) {
+    if (approve && hasDraft()) {
+      status.textContent = 'Guardá o cerrá el archivo que estás editando antes de aplicar la propuesta.';
+      return;
+    }
+    void action(async ticket => {
+      const path = taskURL();
+      const directory = active.directory;
+      try {
+        await api(path + '/review', {proposal:proposal.id, approve});
+        if (approve && ticket === epoch && visible) open(directory, true);
+        if (runTests) await api(path + '/test', {});
+      } finally {
+        await refresh(ticket);
+      }
+    });
+  }
+  $('improvement-approve').onclick = () => review(true, false);
+  $('improvement-approve-test').onclick = () => review(true, true);
+  $('improvement-discard').onclick = () => review(false, false);
 
   panel.addEventListener('toggle', () => {
     if (!panel.open) {
@@ -158,6 +239,8 @@ export function setupImprovements(api, {source, open}) {
     },
     reset() {
       form.reset();
+      proposalForm.reset();
+      renderProposal(undefined);
       list.replaceChildren();
       detail.hidden = true;
       panel.open = false;

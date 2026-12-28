@@ -98,10 +98,11 @@ async fn detail(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json
     require_live(&app)?;
     let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
     let check = app.db.latest_improvement_check(&id)?;
-    Ok(Json(json!({"task":task,"check":check})))
+    let proposal = app.db.latest_improvement_proposal(&id)?;
+    Ok(Json(json!({"task":task,"check":check,"proposal":proposal})))
 }
 
-fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
+pub(super) fn task_directory(app: &App, directory: &str) -> Api<PathBuf> {
     let home = app
         .project_worktrees
         .canonicalize()
@@ -112,6 +113,11 @@ fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
     if directory.parent() != Some(home.as_path()) {
         return Err(conflict("La copia de trabajo cambió de ubicación."));
     }
+    Ok(directory)
+}
+
+fn check_directory(app: &App, directory: &str) -> Api<PathBuf> {
+    let directory = task_directory(app, directory)?;
     let name = directory
         .to_str()
         .ok_or_else(|| bad("La ruta de la copia no es UTF-8."))?;
@@ -156,6 +162,7 @@ async fn start(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json<
     let target = check_target(&app, &task)?;
     let check = Uuid::new_v4().to_string();
     let cancellation = app.shutdown.child_token();
+    let _operation = super::improvement_proposals::APPLY.lock().await;
     {
         let mut active = app.improvement_runner.0.lock().unwrap();
         if active.is_some() {

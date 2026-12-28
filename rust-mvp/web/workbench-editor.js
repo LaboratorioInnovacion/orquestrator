@@ -214,7 +214,7 @@ export function setupEditor(api) {
   $('workbench-file-staged').onclick = () => void showDiff('staged');
 
   return {
-    canLeave, openRoot,
+    canLeave, openRoot, hasDraft: () => saving || dirty(),
     reset() {
       view++;
       treeRevision++;

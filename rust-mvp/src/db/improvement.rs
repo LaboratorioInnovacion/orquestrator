@@ -119,3 +119,101 @@ impl Db {
         Ok(())
     }
 }
+
+#[derive(Serialize, serde::Deserialize)]
+pub struct ImprovementChange {
+    pub path: String,
+    pub revision: String,
+    pub replacement: String,
+    pub diff: String,
+}
+
+#[derive(Serialize)]
+pub struct ImprovementProposal {
+    pub id: String,
+    pub state: String,
+    pub summary: Option<String>,
+    pub changes: Vec<ImprovementChange>,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub reviewed_at: Option<String>,
+}
+
+impl Db {
+    pub fn latest_improvement_proposal(&self, task: &str) -> Result<Option<ImprovementProposal>> {
+        self.0.lock().unwrap().query_row(
+            "SELECT id,state,summary,changes,error,created_at,reviewed_at FROM improvement_proposals
+             WHERE task=?1 ORDER BY rowid DESC LIMIT 1",
+            [task],
+            |row| {
+                let changes: Option<String> = row.get(3)?;
+                let changes = changes.as_deref().map(serde_json::from_str).transpose().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+                })?.unwrap_or_default();
+                Ok(ImprovementProposal {
+                    id: row.get(0)?, state: row.get(1)?, summary: row.get(2)?, changes,
+                    error: row.get(4)?, created_at: row.get(5)?, reviewed_at: row.get(6)?,
+                })
+            },
+        ).optional()
+    }
+
+    pub fn begin_improvement_proposal(&self, task: &str, id: &str) -> Result<bool> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO improvement_proposals(id,task,state) SELECT ?2,?1,'generating'
+             WHERE NOT EXISTS (SELECT 1 FROM improvement_proposals
+                               WHERE task=?1 AND state IN ('generating','pending','applying'))",
+                params![task, id],
+            )
+            .map(|changed| changed == 1)
+    }
+
+    pub fn finish_improvement_proposal(
+        &self,
+        id: &str,
+        result: std::result::Result<(&str, &[ImprovementChange]), &str>,
+    ) -> Result<()> {
+        let (state, summary, changes, error) = match result {
+            Ok((summary, changes)) => (
+                "pending",
+                Some(summary),
+                Some(
+                    serde_json::to_string(changes)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                ),
+                None,
+            ),
+            Err(error) => ("failed", None, None, Some(error)),
+        };
+        self.0.lock().unwrap().execute(
+            "UPDATE improvement_proposals SET state=?2,summary=?3,changes=?4,error=?5
+             WHERE id=?1 AND state='generating'",
+            params![id, state, summary, changes, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn review_improvement_proposal(&self, task: &str, id: &str, next: &str) -> Result<bool> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE improvement_proposals SET state=?3,reviewed_at=CURRENT_TIMESTAMP
+             WHERE task=?1 AND id=?2 AND state='pending'",
+                params![task, id, next],
+            )
+            .map(|changed| changed == 1)
+    }
+
+    pub fn finish_improvement_application(&self, id: &str, error: Option<&str>) -> Result<()> {
+        let state = if error.is_none() { "applied" } else { "failed" };
+        self.0.lock().unwrap().execute(
+            "UPDATE improvement_proposals SET state=?2,error=?3 WHERE id=?1 AND state='applying'",
+            params![id, state, error],
+        )?;
+        Ok(())
+    }
+}

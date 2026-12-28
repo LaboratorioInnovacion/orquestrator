@@ -255,3 +255,10 @@ summary { cursor:pointer; }
 #improvement-form { margin: 10px 0; }
 #improvement-panel p, #improvement-title { overflow-wrap: anywhere; }
 #improvement-log { max-height: 320px; overflow: auto; padding: 10px; background: #101817; border-radius: 4px; }
+
+#improvement-proposal-form { margin-block: 12px; }
+#improvement-proposal-diffs { margin-block: 12px; }
+#improvement-proposal-diffs summary { overflow-wrap: anywhere; }
+#improvement-proposal-diffs pre { max-height: 280px; overflow: auto; padding: 8px; }
+.diff-added { color: #a5efb8; }
+.diff-removed { color: #ffb4a8; }

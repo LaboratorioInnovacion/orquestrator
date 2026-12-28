@@ -2,7 +2,7 @@ use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 
 mod clone_repo;
 mod patches;
-mod workspace;
+pub(crate) mod workspace;
 pub use workspace::WorkspaceProposals;
 use axum::{
     Json, Router,

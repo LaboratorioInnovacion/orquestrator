@@ -836,7 +836,10 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     app.terminals.close_all();
     let _ = time::timeout(Duration::from_secs(24), async {
-        while app.improvement_runner.is_running() || !app.control.lock().unwrap().active.is_empty() {
+        while app.improvement_runner.is_running()
+            || workbench::improvement_application_in_progress()
+            || !app.control.lock().unwrap().active.is_empty()
+        {
             time::sleep(Duration::from_millis(100)).await;
         }
     })

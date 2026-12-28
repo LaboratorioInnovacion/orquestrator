@@ -261,6 +261,22 @@
             <button type="button" class="secondary" id="improvement-cancel" hidden>Cancelar pruebas</button>
           </div>
           <p>Ejecutá pruebas solo en repositorios de confianza. Cargo ejecuta código del proyecto.</p>
+          <form id="improvement-proposal-form">
+            <label for="improvement-proposal-files">Archivos para Codex</label>
+            <textarea id="improvement-proposal-files" rows="3" required placeholder="Una ruta relativa por línea"></textarea>
+            <p>Codex recibe el objetivo, el criterio de aceptación y el contenido de los archivos elegidos.</p>
+            <button id="improvement-propose" type="submit">Generar propuesta</button>
+          </form>
+          <p id="improvement-proposal-state" role="status"></p>
+          <div id="improvement-proposal-preview" hidden>
+            <p id="improvement-proposal-summary"></p>
+            <div id="improvement-proposal-diffs"></div>
+            <div class="actions">
+              <button type="button" id="improvement-approve">Aplicar propuesta</button>
+              <button type="button" class="secondary" id="improvement-approve-test">Aplicar y ejecutar pruebas</button>
+              <button type="button" class="secondary" id="improvement-discard">Descartar</button>
+            </div>
+          </div>
           <p id="improvement-check-state" role="status"></p>
           <pre id="improvement-log" aria-label="Salida de pruebas" hidden></pre>
         </section>

@@ -217,7 +217,7 @@ pub struct WorkspaceProposals {
     requests: Mutex<usize>,
 }
 
-struct PendingRequest<'a>(&'a Mutex<usize>);
+pub(crate) struct PendingRequest<'a>(&'a Mutex<usize>);
 
 impl Drop for PendingRequest<'_> {
     fn drop(&mut self) {
@@ -230,7 +230,7 @@ impl WorkspaceProposals {
         *self.requests.lock().unwrap() != 0
     }
 
-    fn reserve(&self, app: &App) -> Api<PendingRequest<'_>> {
+    pub(crate) fn reserve(&self, app: &App) -> Api<PendingRequest<'_>> {
         let control = app.control.lock().unwrap();
         if control.link.pending() {
             return Err(conflict(
@@ -426,7 +426,7 @@ fn proposal_settings<'a>(
     Ok((client, model, instruction))
 }
 
-fn assistant_path(path: &str) -> bool {
+pub(crate) fn assistant_path(path: &str) -> bool {
     path.split('/').all(|name| {
         let name = name.to_ascii_lowercase();
         !name.is_empty()

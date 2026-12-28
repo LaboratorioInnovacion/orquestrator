@@ -17,7 +17,7 @@ use std::{
 
 const FILE_LIMIT: usize = 512 * 1024;
 const LIST_LIMIT: usize = 500;
-static WRITES: Mutex<()> = Mutex::new(());
+pub(super) static WRITES: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +51,7 @@ struct Listing {
 pub(crate) struct Document {
     pub text: String,
     pub revision: String,
-    newline: &'static str,
+    pub(super) newline: &'static str,
     pub writable: bool,
 }
 
@@ -140,7 +140,7 @@ pub(super) fn resolve(directory: &str, relative: &str) -> Api<PathBuf> {
     Ok(canonical)
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Api<T> + Send + 'static) -> Api<T> {
+pub(super) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Api<T> + Send + 'static) -> Api<T> {
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|_| unavailable("No se pudo completar la operación del editor."))?
@@ -181,7 +181,7 @@ async fn list(State(app): State<Arc<App>>, Json(input): Json<Location>) -> Api<J
     .await
 }
 
-fn read(path: &Path) -> Api<(Vec<u8>, fs::Permissions)> {
+pub(super) fn read(path: &Path) -> Api<(Vec<u8>, fs::Permissions)> {
     let metadata = fs::symlink_metadata(path).map_err(path_error)?;
     if !metadata.is_file() || is_link(&metadata) {
         return Err(bad("El editor solo admite archivos de texto normales."));
@@ -209,7 +209,7 @@ fn revision(bytes: &[u8]) -> String {
     hash
 }
 
-fn document(bytes: &[u8], permissions: &fs::Permissions) -> Api<Document> {
+pub(super) fn document(bytes: &[u8], permissions: &fs::Permissions) -> Api<Document> {
     let text = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
         .map_err(|_| bad("El archivo no es texto UTF-8."))?;
     if text

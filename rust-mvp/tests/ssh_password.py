@@ -134,10 +134,16 @@ class ModelFixture(BaseHTTPRequestHandler):
         if self.path == "/session":
             self.reply({"id": "fixture", "permission": data["permission"]})
         elif self.path == "/session/fixture/message":
-            self.server.prompts.append(json.loads(json.loads(data["parts"][0]["text"])[0]["content"]))
-            self.reply({"parts": [{"type": "text", "text": json.dumps({
-                "summary": "Cambiar una línea", "text": "versión aprobada\n",
-            })}]})
+            prompt = json.loads(json.loads(data["parts"][0]["text"])[0]["content"])
+            self.server.prompts.append(prompt)
+            if "files" in prompt:
+                reply = {"summary": "Mejora y prueba", "changes": [
+                    {"path": file["path"], "text": file["text"].rstrip("\n") + "\npropuesta\n"}
+                    for file in prompt["files"]
+                ]}
+            else:
+                reply = {"summary": "Cambiar una línea", "text": "versión aprobada\n"}
+            self.reply({"parts": [{"type": "text", "text": json.dumps(reply)}]})
         else:
             self.send_error(404)
 
@@ -227,6 +233,60 @@ def check_local_improvement(call, provider, project):
     assert source.read_text(encoding="utf-8") == "borrador original"
 
 
+def check_task_proposal(call, project):
+    subprocess.run(["git", "-C", str(project), "config", "core.autocrlf", "false"], check=True)
+    first = project / "local.txt"
+    second = project / "prueba de edición.txt"
+    second.write_bytes("cobertura\r\n".encode())
+    subprocess.run(["git", "-C", str(project), "add", "--", second.name], check=True)
+    subprocess.run(["git", "-C", str(project), "-c", "commit.gpgsign=false",
+                    "commit", "-qm", "Agregar prueba"], check=True)
+    task = call("/workbench/improvements", {
+        "repository": str(project), "objective": "Arreglar el cálculo",
+        "acceptance": "Modificar la función y la prueba",
+    })
+    route = "/workbench/improvements/" + task["id"]
+    worktree = Path(task["directory"])
+    base = worktree / first.name
+    test = worktree / second.name
+
+    def propose():
+        accepted = call(route + "/proposal", {"files": [first.name, second.name]})
+        for _ in range(120):
+            result = call(route)["proposal"]
+            if result["id"] == accepted["id"] and result["state"] != "generating":
+                assert result["state"] == "pending", result["error"]
+                return result
+            time.sleep(0.05)
+        raise AssertionError("task proposal did not finish")
+
+    proposal = propose()
+    assert len(proposal["changes"]) == 2
+    assert "+propuesta" in proposal["changes"][0]["diff"]
+    original_base = base.read_bytes()
+    assert "propuesta" not in base.read_text(encoding="utf-8")
+    assert test.read_bytes() == second.read_bytes()
+    test.write_bytes(b"revision externa\r\n")
+    try:
+        call(route + "/review", {"proposal": proposal["id"], "approve": True})
+    except HTTPError as error:
+        assert error.code == 409
+    else:
+        raise AssertionError("obsolete proposal was applied")
+    assert base.read_bytes() == original_base
+    assert test.read_bytes() == b"revision externa\r\n"
+
+    fresh = propose()
+    assert fresh["id"] != proposal["id"]
+    call(route + "/review", {"proposal": fresh["id"], "approve": True})
+    assert base.read_text(encoding="utf-8").endswith("propuesta\n")
+    assert test.read_bytes() == b"revision externa\r\npropuesta\r\n"
+    assert call(route)["proposal"]["state"] == "applied"
+    assert call(route)["proposal"]["reviewed_at"]
+    assert first.read_text(encoding="utf-8") == "borrador original"
+    assert second.read_bytes() == "cobertura\r\n".encode()
+
+
 def check(executable):
     with Fixture(("127.0.0.1", 0), SshHandler) as ssh, tempfile.TemporaryDirectory(
         prefix="Orquestrator SSH "
@@ -286,6 +346,7 @@ def check(executable):
                     if sys.platform == "linux":
                         check_workspace(call, ssh, provider, server)
                     check_local_improvement(call, provider, ssh.project)
+                    check_task_proposal(call, ssh.project)
                     result = post(path, {"password": "incorrecta"})
                     assert result["last_test"] == "authentication", ("incorrect password", result["last_test"])
                     attempts = len(ssh.auth_attempts)

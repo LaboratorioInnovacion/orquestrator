@@ -24,3 +24,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS improvement_check_running ON improvement_check
 UPDATE improvement_checks
 SET state='interrupted', finished_at=CURRENT_TIMESTAMP
 WHERE state='running';
+
+CREATE TABLE IF NOT EXISTS improvement_proposals (
+    id TEXT PRIMARY KEY,
+    task TEXT NOT NULL REFERENCES improvement_tasks(id),
+    state TEXT NOT NULL CHECK(state IN ('generating','pending','applying','applied','discarded','failed','interrupted')),
+    summary TEXT,
+    changes TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS improvement_proposals_by_task ON improvement_proposals(task);
+CREATE UNIQUE INDEX IF NOT EXISTS improvement_proposal_open ON improvement_proposals(task)
+    WHERE state IN ('generating','pending','applying');
+
+UPDATE improvement_proposals
+SET state='interrupted', error='Se interrumpió la propuesta. Revisá el diff de la copia antes de volver a intentarlo.'
+WHERE state IN ('generating','applying');

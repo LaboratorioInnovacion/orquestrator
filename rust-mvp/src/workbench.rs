@@ -1,7 +1,12 @@
 pub(crate) mod editor;
 mod git_actions;
 mod improvement;
+mod improvement_proposals;
 pub use improvement::ImprovementRunner;
+
+pub fn improvement_application_in_progress() -> bool {
+    improvement_proposals::APPLY.try_lock().is_err()
+}
 
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 use axum::{
@@ -155,6 +160,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/workbench/git", post(git))
         .merge(git_actions::routes())
         .merge(improvement::routes())
+        .merge(improvement_proposals::routes())
         .layer(DefaultBodyLimit::max(16384))
         .merge(editor::routes())
 }

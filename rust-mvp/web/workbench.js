@@ -23,6 +23,7 @@ export function setupWorkbench(api) {
   const directoryStatus = $('workbench-directory-status');
   const improvements = setupImprovements(api, {
     source: () => directory.value.trim(),
+    hasDraft: editor.hasDraft,
     open: (path, showChanges) => {
       if (!editor.openRoot(path)) return;
       editorScope = undefined;
