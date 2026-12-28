@@ -1,4 +1,5 @@
 pub mod drafts;
+pub mod improvement;
 pub mod memory;
 pub mod projects;
 pub mod servers;
@@ -89,6 +90,7 @@ impl Db {
         connection.execute_batch(include_str!("db/projects.sql"))?;
         connection.execute_batch(include_str!("db/memory.sql"))?;
         connection.execute_batch(include_str!("db/servers.sql"))?;
+        connection.execute_batch(include_str!("db/improvement.sql"))?;
         Ok(Self(Mutex::new(connection)))
     }
 

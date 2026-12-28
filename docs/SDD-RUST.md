@@ -82,7 +82,9 @@ El SDD describe el producto y sus límites. El ciclo de mejora requiere una list
 3. Solicitar a Codex una propuesta sobre el archivo seleccionado. Revisar el antes y después, aprobar el cambio y verificar la revisión al escribir.
 4. Ejecutar las pruebas del proyecto desde la terminal de la copia, revisar el diff y confirmar el commit local. La integración en la rama de desarrollo y la publicación firmada son decisiones separadas.
 
-La automatización posterior necesita una cola explícita y un presupuesto por tarea, un catálogo de verificaciones autorizadas, estados durables de ejecución y un registro de revisiones y aprobaciones. Las ejecuciones usarán una copia por tarea y terminarán en una propuesta de cambio verificable. El cierre de una tarea exige conservar el resultado de las pruebas y registrar la referencia exacta revisada. La integración y la publicación requerirán una decisión humana.
+**Cola de mejoras** registra en SQLite el objetivo, el criterio de aceptación, la revisión base y la copia de Git de cada tarea. El operador inicia el perfil fijo de Cargo desde el panel. El daemon conserva el resultado y la salida acotada de cada intento. Una ejecución interrumpida por un cierre inesperado se marca como interrumpida al iniciar de nuevo. La copia aísla los cambios de Git y el perfil ejecuta código de repositorios que el operador elige como confiables.
+
+La automatización posterior necesita toma de tareas, presupuestos y registro de revisiones y aprobaciones. Cada tarea terminará en una propuesta de varios archivos con diff, referencia revisada y resultado de las verificaciones. La integración y la publicación requerirán una decisión humana.
 
 ## Cambio de cuenta de Codex
 

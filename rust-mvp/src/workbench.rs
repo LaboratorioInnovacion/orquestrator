@@ -1,5 +1,7 @@
 pub(crate) mod editor;
 mod git_actions;
+mod improvement;
+pub use improvement::ImprovementRunner;
 
 use crate::{Api, App, Provider, bad, conflict, missing, unavailable};
 use axum::{
@@ -152,6 +154,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/terminals/{id}/resize", post(resize))
         .route("/workbench/git", post(git))
         .merge(git_actions::routes())
+        .merge(improvement::routes())
         .layer(DefaultBodyLimit::max(16384))
         .merge(editor::routes())
 }

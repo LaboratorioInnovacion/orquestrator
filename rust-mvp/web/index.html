@@ -236,6 +236,35 @@
       <button id="workbench-worktree" type="button" class="secondary">Crear copia de trabajo</button>
       <button id="workspace-ssh-close" type="button" class="secondary" hidden>Cerrar proyecto SSH</button>
       <p id="workbench-directory-status" role="status" hidden></p>
+      <details class="workbench-git" id="improvement-panel">
+        <summary>Cola de mejoras</summary>
+        <form id="improvement-form">
+          <label for="improvement-repo">Repositorio local</label>
+          <input id="improvement-repo" required placeholder="Ruta absoluta del repositorio" autocomplete="off">
+          <label for="improvement-objective">Objetivo</label>
+          <textarea id="improvement-objective" required maxlength="1200" rows="2"></textarea>
+          <label for="improvement-acceptance">Criterio de aceptación</label>
+          <textarea id="improvement-acceptance" required maxlength="1600" rows="2"></textarea>
+          <button type="submit" id="improvement-create">Crear tarea y copia de trabajo</button>
+        </form>
+        <label for="improvement-tasks">Tareas</label>
+        <select id="improvement-tasks"></select>
+        <p id="improvement-status" role="status"></p>
+        <section id="improvement-detail" hidden>
+          <h3 id="improvement-title"></h3>
+          <p id="improvement-criterion"></p>
+          <p id="improvement-copy"></p>
+          <div class="actions">
+            <button type="button" class="secondary" id="improvement-open">Abrir copia</button>
+            <button type="button" class="secondary" id="improvement-diff">Ver cambios de la copia</button>
+            <button type="button" id="improvement-test">Ejecutar cargo test</button>
+            <button type="button" class="secondary" id="improvement-cancel" hidden>Cancelar pruebas</button>
+          </div>
+          <p>Ejecutá pruebas solo en repositorios de confianza. Cargo ejecuta código del proyecto.</p>
+          <p id="improvement-check-state" role="status"></p>
+          <pre id="improvement-log" aria-label="Salida de pruebas" hidden></pre>
+        </section>
+      </details>
       <section id="workbench-editor" class="workbench-editor" aria-label="Editor del proyecto" hidden>
         <aside class="workbench-files">
           <h2>Archivos</h2>

@@ -78,9 +78,10 @@ async fn project(directory: &str) -> Api<std::path::PathBuf> {
 }
 
 #[derive(Serialize)]
-struct Worktree {
-    directory: String,
-    branch: String,
+pub(super) struct Worktree {
+    pub directory: String,
+    pub branch: String,
+    pub base_commit: String,
 }
 
 fn worktree_directory(path: &Path) -> Api<std::path::PathBuf> {
@@ -104,10 +105,16 @@ async fn create_worktree(
     State(app): State<Arc<App>>,
     Json(input): Json<Repository>,
 ) -> Api<Json<Worktree>> {
-    require_live(&app)?;
-    let root = project(&input.directory).await?;
+    Ok(Json(prepare_worktree(&app, &input.directory).await?))
+}
+
+pub(super) async fn prepare_worktree(app: &App, directory: &str) -> Api<Worktree> {
+    require_live(app)?;
+    let root = project(directory).await?;
     let _guard = MUTATIONS.lock().await;
-    checked_output(&root, &["rev-parse", "--verify", "HEAD"]).await?;
+    let revision = checked_output(&root, &["rev-parse", "--verify", "HEAD"]).await?;
+    let base_commit = std::str::from_utf8(&revision)
+        .map_err(|_| bad("Git no devolvió un commit válido."))?.trim().to_owned();
     let worktrees = worktree_directory(&app.project_worktrees)?;
     tokio::fs::create_dir_all(&worktrees)
         .await
@@ -129,7 +136,7 @@ async fn create_worktree(
         .args(["-c", "core.longpaths=true"])
         .args(["worktree", "add", "-b", &branch, "--"])
         .arg(&path)
-        .arg("HEAD");
+        .arg(&base_commit);
     let (_, truncated) = run_git_with_timeout(
         command,
         "Git no pudo crear una copia sobre el último commit. Revisá los permisos del repositorio.",
@@ -141,10 +148,7 @@ async fn create_worktree(
             "La copia de trabajo superó el límite de salida de Git.",
         ));
     }
-    Ok(Json(Worktree {
-        directory: directory.to_owned(),
-        branch,
-    }))
+    Ok(Worktree { directory: directory.to_owned(), branch, base_commit })
 }
 
 async fn read_changes(root: &Path) -> Api<Vec<Change>> {

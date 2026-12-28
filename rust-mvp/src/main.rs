@@ -103,6 +103,7 @@ struct App {
     server_tests: servers::ServerTests,
     workspace_proposals: servers::WorkspaceProposals,
     project_worktrees: PathBuf,
+    improvement_runner: workbench::ImprovementRunner,
     terminals: workbench::Terminals,
     shutdown: CancellationToken,
 }
@@ -643,6 +644,7 @@ fn router(app: Arc<App>) -> Router {
             Html(include_str!("../web/index.html").replace("<body>", r#"<body class="desktop">"#))
         }))
         .route("/workbench-assistant.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench-assistant.js")) }))
+        .route("/workbench-improvements.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench-improvements.js")) }))
         .route("/workbench-editor.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench-editor.js")) }))
         .route("/workbench-git.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench-git.js")) }))
         .route("/workbench.js", get(|| async { ([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")], include_str!("../web/workbench.js")) }))
@@ -810,6 +812,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         server_tests: servers::ServerTests::default(),
         workspace_proposals: servers::WorkspaceProposals::default(),
         project_worktrees: data.join("worktrees"),
+        improvement_runner: workbench::ImprovementRunner::default(),
         terminals: workbench::Terminals::default(),
         shutdown: CancellationToken::new(),
     });
@@ -833,7 +836,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     app.terminals.close_all();
     let _ = time::timeout(Duration::from_secs(24), async {
-        while !app.control.lock().unwrap().active.is_empty() {
+        while app.improvement_runner.is_running() || !app.control.lock().unwrap().active.is_empty() {
             time::sleep(Duration::from_millis(100)).await;
         }
     })

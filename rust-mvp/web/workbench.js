@@ -1,3 +1,4 @@
+import {setupImprovements} from './workbench-improvements.js';
 import {setupGitActions} from './workbench-git.js';
 import {setupEditor} from './workbench-editor.js';
 
@@ -20,6 +21,18 @@ export function setupWorkbench(api) {
   let remoteVersion = 0;
   let editorScope;
   const directoryStatus = $('workbench-directory-status');
+  const improvements = setupImprovements(api, {
+    source: () => directory.value.trim(),
+    open: (path, showChanges) => {
+      if (!editor.openRoot(path)) return;
+      editorScope = undefined;
+      closeRemote.hidden = true;
+      directoryStatus.hidden = true;
+      directory.value = path;
+      gitActions.reset();
+      if (showChanges) void git('diff');
+    },
+  });
 
   $('workbench-folder-open').onclick = () => {
     const folder = directory.value.trim();
@@ -204,6 +217,7 @@ export function setupWorkbench(api) {
   }
 
   function show() {
+    improvements.show();
     section.hidden = false;
     ensureTerminal();
     resize(false);
@@ -233,6 +247,7 @@ export function setupWorkbench(api) {
   }
 
   function hide() {
+    improvements.hide();
     polling?.abort();
     polling = undefined;
     section.hidden = true;
@@ -402,6 +417,7 @@ export function setupWorkbench(api) {
   }
 
   function reset() {
+    improvements.reset();
     openVersion++;
     tabVersion++;
     gitVersion++;

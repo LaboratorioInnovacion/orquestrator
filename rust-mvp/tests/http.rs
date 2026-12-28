@@ -1474,3 +1474,83 @@ async fn git_commit_only_includes_reviewed_index_and_requires_fresh_review() {
     assert_eq!(git(&["ls-tree", "--name-only", "HEAD"]).trim(), "a [1].txt");
     assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "aparte\n");
 }
+
+#[tokio::test]
+async fn improvement_task_runs_cargo_in_its_copy_and_keeps_results_on_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo de mejoras");
+    let manifest = repo.join("rust-mvp");
+    std::fs::create_dir_all(manifest.join("src")).unwrap();
+    std::fs::write(
+        manifest.join("Cargo.toml"),
+        "[package]\nname = \"orq-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    ).unwrap();
+    std::fs::write(
+        manifest.join("Cargo.lock"),
+        "version = 3\n\n[[package]]\nname = \"orq-fixture\"\nversion = \"0.1.0\"\n",
+    ).unwrap();
+    let original = "#[test]\nfn check_answer() { assert_eq!(2 + 2, 4); }\n";
+    let source = manifest.join("src/lib.rs");
+    std::fs::write(&source, original).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Orquestrator Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "core.autocrlf", "false"]);
+    git(&["add", "--", "rust-mvp"]);
+    git(&["-c", "commit.gpgsign=false", "commit", "-qm", "Base"]);
+    std::fs::write(&source, "borrador en la carpeta original").unwrap();
+
+    let data = temp.path().join("daemon");
+    let daemon = Daemon::start_mode(&data, None, false);
+    let task = daemon.post("/api/workbench/improvements", json!({
+        "repository":repo, "objective":"Verificar la suma", "acceptance":"Cargo test pasa"
+    })).await;
+    assert_eq!(task["base_commit"], git(&["rev-parse", "HEAD"]).trim());
+    let copy = std::path::PathBuf::from(task["directory"].as_str().unwrap());
+    let copy_source = copy.join("rust-mvp/src/lib.rs");
+    assert_eq!(std::fs::read_to_string(&copy_source).unwrap(), original);
+    let route = format!("/api/workbench/improvements/{}", task["id"].as_str().unwrap());
+    daemon.post(&format!("{route}/test"), json!({})).await;
+    let wait = |state, log: &'static str| {
+        let daemon = &daemon;
+        let route = &route;
+        async move {
+            tokio::time::timeout(Duration::from_secs(25), async {
+                loop {
+                    let current: Value = daemon.get(route).await.json().await.unwrap();
+                    if current["check"]["state"] == state
+                        && current["check"]["output"].as_str().is_some_and(|s| s.contains(log))
+                    {
+                        return current;
+                    }
+                    if current["check"]["state"] == "failed" {
+                        panic!("Cargo rechazó la prueba: {}", current["check"]["output"]);
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }).await.expect("La prueba de Cargo no alcanzó el estado esperado")
+        }
+    };
+    wait("passed", "check_answer").await;
+    std::fs::write(&copy_source, "#[test]\nfn wait_to_cancel() { std::thread::sleep(std::time::Duration::from_secs(90)); }\n").unwrap();
+    daemon.post(&format!("{route}/test"), json!({})).await;
+    let running = wait("running", "running 1 test").await;
+    assert_eq!(
+        daemon.request(&format!("{route}/cancel-test"), json!({"check":"old"})).await.status(),
+        StatusCode::CONFLICT
+    );
+    daemon.post(&format!("{route}/cancel-test"), json!({"check":running["check"]["id"]})).await;
+    let cancelled = wait("cancelled", "running 1 test").await;
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "borrador en la carpeta original");
+    drop(daemon);
+
+    let restarted = Daemon::start_mode(&data, None, false);
+    let saved: Value = restarted.get(&route).await.json().await.unwrap();
+    assert_eq!(saved["task"]["acceptance"], "Cargo test pasa");
+    assert_eq!(saved["check"], cancelled["check"]);
+}
