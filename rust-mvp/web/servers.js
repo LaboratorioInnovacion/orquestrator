@@ -148,7 +148,7 @@ export function setupServers(api, openPatchChat) {
     form.hidden = true;
   }
 
-  async function show() {
+  async function show(id = selected?.id) {
     const view = ++generation;
     workspace.hidden = false;
     form.hidden = true;
@@ -157,8 +157,14 @@ export function setupServers(api, openPatchChat) {
     try {
       items = await api('/servers').then(result => view === generation ? result : items);
       if (view !== generation) return;
-      const current = items.find(item => item.id === selected?.id);
+      const current = items.find(item => item.id === id);
+      if (id && !current) {
+        edit();
+        notice('Este servidor ya no está guardado.');
+        return;
+      }
       edit(current ?? items[0]);
+      if (id && current) $('server-name').focus();
     } catch (error) { if (view === generation) notice(error.message); }
   }
 

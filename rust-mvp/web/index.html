@@ -36,6 +36,7 @@
       <button id="show-projects" type="button" aria-pressed="false">Proyectos</button>
       <button id="show-servers" type="button" aria-pressed="false">Servidores</button>
       <button id="show-workbench" type="button" aria-pressed="false">Desarrollo</button>
+      <button id="show-settings" type="button" aria-pressed="false">Ajustes</button>
     </nav>
     <div id="server-workspace" class="workspace" hidden>
       <aside>
@@ -119,38 +120,60 @@
       </section>
     </div>
     <div id="workspace" class="workspace" hidden>
-      <aside class="chat-sidebar" aria-label="Panel de Codex y conversaciones">
-        <div class="chat-sidebar-title"><strong>Codex</strong><span id="codex-badge"></span></div>
-        <details id="codex">
-          <summary>Conexión con Codex</summary>
-          <div class="actions">
-            <button id="link" type="button">Vincular Codex</button>
-            <button id="refresh" type="button" class="secondary">Actualizar modelos</button>
-          </div>
-          <div id="challenge" class="challenge" hidden><p>Ingresá este código en la página oficial de OpenAI.</p><strong id="code"></strong>
-            <button id="copy-code" type="button" class="secondary">Copiar código</button>
-            <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Abrir OpenAI</a></div>
-          <p id="device-status" role="status"></p>
-          <div id="codex-backup" hidden>
-            <p>Las cuentas de reserva se usan en orden cuando Codex informa que se agotó la cuota.</p>
-            <div id="codex-backup-accounts" class="actions"></div>
-          </div>
-          <form id="model-form" hidden><label for="model">Modelo para el chat</label><div class="actions"><select id="model" required></select><button>Usar modelo</button></div></form>
-        </details>
-        <div class="chat-sidebar-actions">
-          <button id="new-chat" type="button">Nueva conversación</button>
-          <input id="search-chat" type="search" aria-label="Buscar conversaciones" placeholder="Buscar conversaciones">
+      <aside id="chat-sidebar" class="chat-sidebar" aria-label="Proyectos y conversaciones">
+        <div class="sidebar-heading">
+          <button id="new-chat" type="button"><span aria-hidden="true">+</span> Nuevo chat</button>
+          <button id="chat-sidebar-close" type="button" class="secondary" aria-label="Cerrar conversaciones">×</button>
         </div>
-        <h2>Conversaciones</h2>
-        <details id="named-chat">
-          <summary>Crear con un nombre</summary>
-          <form id="create"><label for="title">Nombre</label><div class="new"><input id="title" required maxlength="120"><button>Nuevo chat</button></div></form>
-        </details>
-        <ul id="sessions" aria-label="Conversaciones guardadas"></ul>
-        <p id="chat-search-empty" hidden>Sin conversaciones que coincidan.</p>
+        <input id="search-chat" type="search" aria-label="Buscar conversaciones" placeholder="Buscar conversaciones">
+        <div class="sidebar-heading sidebar-section">
+          <h2>Proyectos</h2>
+          <button id="manage-chat-projects" type="button" class="secondary">Gestionar</button>
+        </div>
+        <ul id="ssh-workspaces" aria-label="Espacios SSH guardados"></ul>
+        <p id="ssh-inventory-status" role="status" hidden></p>
+        <label for="chat-project-filter" class="visually-hidden">Filtrar conversaciones por proyecto</label>
+        <select id="chat-project-filter">
+          <option value="all">Todos los proyectos</option>
+          <option value="none">Sin proyecto</option>
+        </select>
+        <h2 class="sidebar-section">Conversaciones locales</h2>
+        <ul id="sessions" aria-label="Conversaciones locales"></ul>
+        <p id="chat-search-empty" hidden>No hay conversaciones en esta vista.</p>
       </aside>
-      <section class="chat">
-        <h1 id="session-title">Elegí una conversación</h1>
+      <section id="chat-main" class="chat" aria-labelledby="session-title">
+        <header class="conversation-header">
+          <div>
+            <h1 id="session-title" tabindex="-1">Selecciona una conversación</h1>
+          </div>
+          <div class="actions">
+            <button id="chat-sidebar-toggle" type="button" class="secondary" aria-controls="chat-sidebar" aria-expanded="true">Conversaciones</button>
+            <button id="chat-tools-toggle" type="button" class="secondary" aria-controls="workbench" aria-expanded="false">Herramientas</button>
+          </div>
+        </header>
+        <dialog id="new-chat-dialog" class="patch-dialog" aria-labelledby="new-chat-title">
+          <form id="create">
+            <h2 id="new-chat-title">Nueva conversación</h2>
+            <label for="title">Nombre (opcional)</label>
+            <input id="title" maxlength="120" placeholder="Nueva conversación">
+            <label for="new-chat-location">Dispositivo</label>
+            <select id="new-chat-location"></select>
+            <label for="new-chat-folder">Carpeta de trabajo</label>
+            <input id="new-chat-folder" aria-describedby="new-chat-folder-help" required maxlength="4096" spellcheck="false" autocomplete="off">
+            <p id="new-chat-folder-help">Indica la ruta absoluta de la carpeta en el equipo donde se ejecuta Orquestrator.</p>
+            <label for="chat-project">Proyecto para el resumen (opcional)</label>
+            <select id="chat-project"></select>
+            <p id="new-chat-status" role="status"></p>
+            <div class="actions">
+              <button id="create-chat" type="submit">Crear conversación</button>
+              <button id="cancel-new-chat" type="button" class="secondary">Cancelar</button>
+            </div>
+          </form>
+        </dialog>
+        <details id="chat-context" class="project-memory" hidden>
+          <summary id="chat-context-label"></summary>
+          <pre id="chat-context-content" hidden></pre>
+        </details>
         <section id="chat-server" class="chat-server" aria-label="Servidor del chat" hidden>
           <div><strong id="chat-server-name"></strong><small id="chat-server-address"></small></div>
           <div class="actions">
@@ -199,7 +222,7 @@
         </dialog>
         <details id="chat-summary" class="project-memory" hidden>
           <summary>Resumen de la conversación</summary>
-          <p>Guardá decisiones y próximos pasos en la memoria de un proyecto. Sus tareas pueden recuperar este resumen.</p>
+          <p>Guarda decisiones y próximos pasos en la memoria del proyecto. Las conversaciones vinculadas pueden recuperar el resumen más reciente.</p>
           <p id="summary-status" role="status"></p>
           <form id="summary-form" hidden>
             <fieldset id="summary-fields">
@@ -219,39 +242,96 @@
           </form>
         </details>
         <div id="thread" hidden>
-          <div id="messages" role="log" aria-label="Mensajes"></div>
-          <form id="compose">
-            <ul id="image-draft" aria-label="Imágenes para enviar" hidden></ul>
-            <label for="prompt">Tu mensaje</label>
-            <textarea id="prompt" rows="3" maxlength="12000" placeholder="Escribí un mensaje o pegá una captura"></textarea>
-            <p id="image-status" role="status"></p>
-            <div class="compose-tools">
-              <input id="image-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-              <button id="image-add" type="button" class="secondary">Adjuntar imagen</button>
-              <button id="chat-improvements" type="button" class="secondary" hidden>Mejoras del chat</button>
-              <button id="composer-model" type="button" class="secondary" hidden></button>
-              <button id="cancel" class="secondary" type="button" hidden>Cancelar</button>
-              <button id="send" type="submit">Enviar</button>
+          <div id="chat-welcome">
+            <svg viewBox="0 0 48 48" width="52" height="52" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="9" width="36" height="30" rx="10"/><path d="m17 19 5 5-5 5m10 0h5"/>
+            </svg>
+            <h2 id="welcome-heading">¿En qué quieres trabajar?</h2>
+          </div>
+          <div id="messages" role="log" aria-label="Mensajes" tabindex="0"></div>
+          <div class="composer-dock">
+            <div id="composer-scope" role="group" aria-label="Ubicación de trabajo">
+              <details id="composer-device-details" class="composer-place">
+                <summary><span>Dispositivo</span><strong id="composer-device">Equipo del motor</strong></summary>
+                <p id="composer-device-info">Equipo donde se ejecuta Orquestrator.</p>
+              </details>
+              <details id="composer-folder-details" class="composer-place" hidden>
+                <summary><span>Carpeta</span><strong id="composer-folder"></strong></summary>
+                <p id="composer-folder-path"></p>
+              </details>
+              <div id="composer-folder-unbound" class="composer-place">
+                <span>Carpeta</span><strong>Sin carpeta</strong>
+              </div>
             </div>
-          </form>
+            <form id="compose">
+              <ul id="image-draft" aria-label="Imágenes para enviar" hidden></ul>
+              <div id="slash-menu" class="slash-menu" role="group" aria-label="Comandos del chat" hidden>
+                <ul id="slash-options"></ul>
+                <p id="slash-empty" role="status" hidden>No hay comandos que coincidan.</p>
+              </div>
+              <label for="prompt" class="visually-hidden">Tu mensaje</label>
+              <textarea id="prompt" rows="2" maxlength="12000" placeholder="Escribe un mensaje o usa / para ver los comandos" aria-controls="slash-menu" aria-describedby="slash-hint"></textarea>
+              <span id="slash-hint" class="visually-hidden">Escribe una barra para ver los comandos. Usa las flechas para navegar, Intro para ejecutar y Escape para cerrar.</span>
+              <p id="image-status" role="status"></p>
+              <div class="compose-tools">
+                <input id="image-picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+                <button id="image-add" type="button" class="secondary">Adjuntar imagen</button>
+                <button id="chat-improvements" type="button" class="secondary" hidden>Mejoras del chat</button>
+                <button id="composer-model" type="button" class="secondary" hidden></button>
+                <button id="cancel" class="secondary" type="button" hidden>Cancelar</button>
+                <button id="send" type="submit">Enviar</button>
+              </div>
+            </form>
+          </div>
+          <dialog id="chat-model-dialog" aria-labelledby="chat-model-heading">
+            <h2 id="chat-model-heading">Modelo de esta conversación</h2>
+            <p id="chat-model-scope"></p>
+            <form id="chat-model-form" hidden>
+              <label for="chat-model">Modelo disponible</label>
+              <div class="actions">
+                <select id="chat-model" aria-describedby="chat-model-scope" required></select>
+                <button type="submit" id="chat-model-save">Aplicar a esta conversación</button>
+              </div>
+            </form>
+            <p id="chat-model-status" role="status"></p>
+            <button type="button" id="chat-model-connect" class="secondary">Ver proveedor y conexión</button>
+            <button type="button" id="chat-model-close" class="secondary">Cerrar</button>
+          </dialog>
           <dialog id="image-viewer" class="image-viewer" aria-label="Vista ampliada de la imagen">
             <button id="image-close" type="button" class="secondary">Cerrar</button>
             <img id="image-expanded" alt="">
           </dialog>
         </div>
       </section>
-    </div>
+      <aside id="tools-launcher" aria-labelledby="tools-launcher-heading" hidden>
+        <h2 id="tools-launcher-heading">Herramientas</h2>
+        <div class="tool-cards">
+          <button type="button" data-launch-tool="terminal"><span aria-hidden="true">›_</span>Terminal</button>
+          <button type="button" data-launch-tool="files"><span aria-hidden="true">▱</span>Archivos</button>
+          <button type="button" data-launch-tool="changes"><span aria-hidden="true">±</span>Cambios</button>
+          <button type="button" data-launch-tool="improvements"><span aria-hidden="true">↗</span>Mejoras</button>
+        </div>
+      </aside>
     <section id="workbench" aria-labelledby="workbench-heading" hidden>
       <header class="workbench-heading">
-        <div><h1 id="workbench-heading">Desarrollo</h1><p>Editá archivos de un proyecto local o abrí una terminal. Las terminales SSH se abren desde el chat vinculado al VPS.</p></div>
-        <button id="terminal-local" type="button">Abrir terminal local</button>
+        <div><h2 id="workbench-heading" tabindex="-1">Herramientas de desarrollo</h2><p id="workbench-binding">La carpeta de trabajo se elige por separado del proyecto de la conversación.</p></div>
+        <button id="chat-tools-close" type="button" class="secondary">Cerrar panel</button>
       </header>
-      <label for="workbench-directory">Carpeta local del proyecto</label>
-      <input id="workbench-directory" placeholder="Ruta absoluta · opcional para abrir la terminal" spellcheck="false" autocomplete="off">
+      <nav id="workbench-nav" class="actions" aria-label="Herramientas de desarrollo">
+        <button type="button" class="secondary" data-tool="files" aria-controls="tool-files" aria-pressed="true">Archivos</button>
+        <button type="button" class="secondary" data-tool="changes" aria-controls="tool-changes" aria-pressed="false">Cambios</button>
+        <button type="button" class="secondary" data-tool="terminal" aria-controls="tool-terminal" aria-pressed="false">Terminal</button>
+        <button type="button" class="secondary" data-tool="improvements" aria-controls="tool-improvements" aria-pressed="false">Mejoras</button>
+      </nav>
+      <div id="workbench-folder">
+      <label for="workbench-directory" id="workbench-directory-label">Carpeta local del proyecto</label>
+      <input id="workbench-directory" placeholder="Ruta absoluta" spellcheck="false" autocomplete="off">
       <button id="workbench-folder-open" type="button" class="secondary">Abrir carpeta</button>
       <button id="workbench-worktree" type="button" class="secondary">Crear copia de trabajo</button>
       <button id="workspace-ssh-close" type="button" class="secondary" hidden>Cerrar proyecto SSH</button>
       <p id="workbench-directory-status" role="status" hidden></p>
+      </div>
+      <div id="tool-improvements" hidden>
       <details class="workbench-git" id="improvement-panel">
         <summary>Cola de mejoras</summary>
         <button id="improvement-back-chat" type="button" class="secondary" hidden>Volver al chat</button>
@@ -319,10 +399,24 @@
               <button type="button" class="secondary" id="improvement-discard">Descartar</button>
             </div>
           </div>
+          <section id="improvement-delivery" aria-label="Entrega local con Git" hidden>
+            <button type="button" class="secondary" id="improvement-prepare-delivery" hidden>Preparar rama y commit locales</button>
+            <p id="improvement-delivery-status" role="status"></p>
+            <details id="improvement-delivery-evidence" hidden>
+              <summary id="improvement-delivery-check">Evidencia de pruebas</summary>
+              <pre id="improvement-delivery-log"></pre>
+            </details>
+          </section>
           <p id="improvement-check-state" role="status"></p>
           <pre id="improvement-log" aria-label="Actividad y salida de pruebas" hidden></pre>
         </section>
       </details>
+      </div>
+      <div id="tool-files">
+      <button id="workbench-bound-ssh-open" type="button" hidden>Abrir carpeta SSH…</button>
+      <p id="remote-editor-unavailable" hidden>Hay una carpeta SSH abierta desde otra conversación. Puedes volver a esa conversación o abrir la carpeta desde Desarrollo.</p>
+      <div id="workbench-editor-scope">
+      <p id="workbench-files-empty">Abre una carpeta local para ver y editar sus archivos.</p>
       <section id="workbench-editor" class="workbench-editor" aria-label="Editor del proyecto" hidden>
         <aside class="workbench-files">
           <h2>Archivos</h2>
@@ -355,6 +449,8 @@
           <pre id="workbench-file-diff" aria-label="Cambios de Git del archivo" hidden></pre>
         </div>
       </section>
+      </div>
+      </div>
       <dialog id="workspace-assistant-dialog" class="patch-dialog" aria-labelledby="workspace-assistant-title">
         <form id="workspace-assistant-form">
           <h2 id="workspace-assistant-title">Proponer cambio con Codex</h2>
@@ -381,6 +477,9 @@
         </section>
         <button id="workspace-assistant-close" type="button" class="secondary">Cerrar</button>
       </dialog>
+      <div id="tool-terminal" hidden>
+      <p id="terminal-help">Para abrir una terminal SSH, usa una conversación vinculada a un servidor.</p>
+      <button id="terminal-local" type="button">Abrir terminal local</button>
       <div id="terminal-tabs" class="actions" aria-label="Terminales abiertas"></div>
       <div id="terminal-screen" aria-label="Pantalla de terminal"></div>
       <div class="actions workbench-controls">
@@ -389,6 +488,8 @@
         <button id="terminal-close" type="button" class="secondary" disabled>Cerrar terminal</button>
       </div>
       <p id="terminal-status" role="status"></p>
+      </div>
+      <div id="tool-changes" hidden>
       <section class="workbench-git" aria-labelledby="git-workbench-heading">
         <h2 id="git-workbench-heading">Git local</h2>
         <div class="actions">
@@ -398,7 +499,7 @@
         </div>
         <p id="workbench-git-status" role="status"></p>
         <pre id="workbench-git-output" hidden></pre>
-        <div class="actions">
+        <div class="actions" id="workbench-git-delivery">
           <button type="button" class="secondary" id="git-load-files">Preparar archivos</button>
           <button type="button" id="git-review">Revisar commit</button>
         </div>
@@ -420,6 +521,7 @@
           </form>
         </dialog>
       </section>
+      </div>
       <dialog id="terminal-ssh-dialog" class="patch-dialog" aria-labelledby="terminal-ssh-title">
         <form id="terminal-ssh-form">
           <h2 id="terminal-ssh-title">Confirmar terminal SSH</h2>
@@ -434,6 +536,7 @@
         </form>
       </dialog>
     </section>
+    </div>
     <dialog id="workspace-ssh-dialog" class="patch-dialog" aria-labelledby="workspace-ssh-title">
       <form id="workspace-ssh-form">
         <h2 id="workspace-ssh-title">Abrir proyecto SSH</h2>
@@ -450,6 +553,54 @@
         </div>
       </form>
     </dialog>
+    <section id="settings-view" aria-label="Ajustes" hidden>
+      <aside class="settings-rail">
+        <button type="button" id="settings-back" class="secondary">← Volver a la aplicación</button>
+        <h2>Ajustes</h2>
+        <nav aria-label="Secciones de ajustes">
+          <button type="button" data-settings="models" aria-controls="settings-models" aria-pressed="true">Proveedor y modelos</button>
+          <button type="button" data-settings="session" aria-controls="settings-session" aria-pressed="false">Sesión</button>
+        </nav>
+      </aside>
+      <div class="settings-content">
+        <section id="settings-models" aria-labelledby="settings-models-heading">
+          <h1 id="settings-models-heading" tabindex="-1">Proveedor y modelos</h1>
+          <div class="settings-row">
+            <div><h2>Proveedor activo</h2><p id="settings-provider"></p></div>
+            <span id="codex-badge"></span>
+          </div>
+          <p id="provider-scope"></p>
+          <button id="settings-chat-model" type="button" class="secondary" hidden>Elegir modelo para esta conversación</button>
+          <details id="codex" open>
+            <summary>Administrar conexión y modelo predeterminado</summary>
+            <div class="actions">
+              <button id="link" type="button">Vincular Codex</button>
+              <button id="refresh" type="button" class="secondary">Actualizar modelos</button>
+            </div>
+            <div id="challenge" class="challenge" hidden><p>Introduce este código en la página oficial de OpenAI.</p><strong id="code"></strong>
+              <button id="copy-code" type="button" class="secondary">Copiar código</button>
+              <a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Abrir OpenAI</a></div>
+            <p id="device-status" role="status"></p>
+            <div id="codex-backup" hidden>
+              <p>Las cuentas de reserva se usan en orden cuando Codex informa que se agotó la cuota.</p>
+              <div id="codex-backup-accounts" class="actions"></div>
+            </div>
+            <form id="model-form" hidden>
+              <label for="model">Modelo predeterminado del motor</label>
+              <p>Afecta a las conversaciones sin un modelo propio, no a las que tienen uno asignado.</p>
+              <div class="actions"><select id="model" required></select><button>Cambiar predeterminado</button></div>
+            </form>
+          </details>
+        </section>
+        <section id="settings-session" aria-labelledby="settings-session-heading" hidden>
+          <h1 id="settings-session-heading" tabindex="-1">Sesión</h1>
+          <div class="settings-row">
+            <div><h2>Acceso a Orquestrator</h2><p>Cierra la sesión de este panel.</p></div>
+            <button type="button" id="settings-logout" class="secondary">Cerrar sesión</button>
+          </div>
+        </section>
+      </div>
+    </section>
     <div id="project-workspace" class="workspace" hidden>
       <aside>
         <h2>Proyectos</h2>

@@ -2,6 +2,10 @@ CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, objective TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1))
 ) STRICT;
+CREATE TABLE IF NOT EXISTS chat_project_bindings (
+    session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    project TEXT NOT NULL REFERENCES projects(id)
+) STRICT;
 CREATE TABLE IF NOT EXISTS tasks (
     project TEXT NOT NULL REFERENCES projects(id),
     key TEXT NOT NULL, role TEXT NOT NULL, instruction TEXT NOT NULL,

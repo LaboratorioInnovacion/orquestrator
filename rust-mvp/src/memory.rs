@@ -182,6 +182,15 @@ impl SummaryInput {
     fn sanitize(self, app: &App, session: &str) -> Api<(String, Sanitized)> {
         require_chat(app, session)?;
         require_project(app, &self.project)?;
+        if app
+            .db
+            .chat_project_id(session)?
+            .is_some_and(|bound| bound != self.project)
+        {
+            return Err(bad(
+                "El resumen debe guardarse en el proyecto de la conversación.",
+            ));
+        }
         let item = Input {
             kind: Kind::Handoff,
             title: self.title,

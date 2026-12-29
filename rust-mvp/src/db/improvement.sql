@@ -68,3 +68,16 @@ CREATE TABLE IF NOT EXISTS improvement_test_profiles (
     task TEXT PRIMARY KEY REFERENCES improvement_tasks(id) ON DELETE CASCADE,
     profile TEXT NOT NULL CHECK(profile IN ('cargo','npm','unittest','pytest'))
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS improvement_application_bases (
+    proposal TEXT PRIMARY KEY REFERENCES improvement_proposals(id),
+    base_commit TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS improvement_deliveries (
+    proposal TEXT PRIMARY KEY REFERENCES improvement_application_bases(proposal),
+    check_id TEXT NOT NULL REFERENCES improvement_checks(id),
+    branch TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    prepared INTEGER NOT NULL DEFAULT 0 CHECK(prepared IN (0,1))
+) STRICT;

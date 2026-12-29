@@ -98,6 +98,16 @@ impl Db {
     }
 
     pub fn latest_improvement_check(&self, task: &str) -> Result<Option<ImprovementCheck>> {
+        self.improvement_check(task, None, None, None)
+    }
+
+    pub fn improvement_check(
+        &self,
+        task: &str,
+        proposal: Option<&str>,
+        base: Option<&str>,
+        check: Option<&str>,
+    ) -> Result<Option<ImprovementCheck>> {
         self.0
             .lock()
             .unwrap()
@@ -105,8 +115,10 @@ impl Db {
                 "SELECT c.id,c.state,c.output,c.truncated,c.started_at,c.finished_at,p.proposal,p.base_commit,a.check_id IS NOT NULL
              FROM improvement_checks c LEFT JOIN improvement_preview_checks p ON p.check_id=c.id
              LEFT JOIN improvement_agent_checks a ON a.check_id=c.id
-             WHERE c.task=?1 ORDER BY c.rowid DESC LIMIT 1",
-                [task],
+             WHERE c.task=?1 AND (?2 IS NULL OR p.proposal=?2)
+                 AND (?3 IS NULL OR p.base_commit=?3) AND (?4 IS NULL OR c.id=?4)
+             ORDER BY c.rowid DESC LIMIT 1",
+                params![task, proposal, base, check],
                 |row| {
                     let output: Vec<u8> = row.get(2)?;
                     Ok(ImprovementCheck {
@@ -288,11 +300,99 @@ impl Db {
             .map(|changed| changed == 1)
     }
 
-    pub fn finish_improvement_application(&self, id: &str, error: Option<&str>) -> Result<()> {
+    pub fn finish_improvement_application(
+        &self,
+        id: &str,
+        error: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<()> {
         let state = if error.is_none() { "applied" } else { "failed" };
-        self.0.lock().unwrap().execute(
+        let mut connection = self.0.lock().unwrap();
+        let tx = connection.transaction()?;
+        let changed = tx.execute(
             "UPDATE improvement_proposals SET state=?2,error=?3 WHERE id=?1 AND state='applying'",
             params![id, state, error],
+        )?;
+        if changed == 1
+            && error.is_none()
+            && let Some(base) = base
+        {
+            tx.execute(
+                "INSERT INTO improvement_application_bases(proposal,base_commit) VALUES(?1,?2)",
+                params![id, base],
+            )?;
+        }
+        tx.commit()
+    }
+}
+
+#[derive(Serialize)]
+pub struct ImprovementDelivery {
+    pub branch: String,
+    pub commit: String,
+    pub check_id: String,
+    pub prepared: bool,
+}
+
+impl Db {
+    pub fn improvement_application_base(&self, proposal: &str) -> Result<Option<String>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT base_commit FROM improvement_application_bases WHERE proposal=?1",
+                [proposal],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub fn improvement_delivery(&self, proposal: &str) -> Result<Option<ImprovementDelivery>> {
+        self.0.lock().unwrap().query_row(
+            "SELECT branch,commit_id,check_id,prepared FROM improvement_deliveries WHERE proposal=?1",
+            [proposal],
+            |row| Ok(ImprovementDelivery {
+                branch: row.get(0)?,
+                commit: row.get(1)?,
+                check_id: row.get(2)?,
+                prepared: row.get(3)?,
+            }),
+        ).optional()
+    }
+
+    pub fn reserve_improvement_delivery(
+        &self,
+        proposal: &str,
+        delivery: &ImprovementDelivery,
+    ) -> Result<bool> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO improvement_deliveries(proposal,branch,commit_id,check_id)
+             SELECT p.id,?2,?3,?4 FROM improvement_proposals p
+             JOIN improvement_application_bases b ON b.proposal=p.id
+             JOIN improvement_preview_checks v ON v.proposal=p.id AND v.base_commit=b.base_commit
+             JOIN improvement_checks c ON c.id=v.check_id AND c.task=p.task
+             WHERE p.id=?1 AND p.state='applied' AND p.reviewed_at IS NOT NULL
+                AND c.id=?4 AND c.state='passed' AND c.finished_at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM improvement_proposals newer
+                                WHERE newer.task=p.task AND newer.rowid>p.rowid)
+             ON CONFLICT(proposal) DO NOTHING",
+                params![
+                    proposal,
+                    delivery.branch,
+                    delivery.commit,
+                    delivery.check_id
+                ],
+            )
+            .map(|rows| rows == 1)
+    }
+
+    pub fn finish_improvement_delivery(&self, proposal: &str) -> Result<()> {
+        self.0.lock().unwrap().execute(
+            "UPDATE improvement_deliveries SET prepared=1 WHERE proposal=?1",
+            [proposal],
         )?;
         Ok(())
     }

@@ -29,6 +29,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   const previewTest = $('improvement-preview-test');
   const diffs = $('improvement-proposal-diffs');
   const log = $('improvement-log');
+  const prepareDelivery = $('improvement-prepare-delivery');
   let visible = false;
   let linkedChat;
   let pending = false;
@@ -63,8 +64,25 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
     $('improvement-approve').disabled = pending || selectedCheck?.state === 'running';
     $('improvement-approve-test').disabled = !testProfile || $('improvement-approve').disabled;
     previewTest.disabled = $('improvement-approve-test').disabled;
+    prepareDelivery.disabled = pending || selectedCheck?.state === 'running';
     $('improvement-discard').disabled = pending;
     cancel.hidden = selectedCheck?.state !== 'running';
+  }
+
+  function renderDelivery(delivery) {
+    $('improvement-delivery').hidden = !delivery;
+    prepareDelivery.hidden = !delivery?.ready;
+    const receipt = delivery?.receipt;
+    const check = delivery?.check;
+    $('improvement-delivery-status').textContent = receipt
+      ? `Entrega local registrada · Rama ${receipt.branch} · Commit ${receipt.commit}. No se publicó.`
+      : delivery?.message || (delivery?.ready ? 'La entrega no publica ni cambia de rama.' : '');
+    $('improvement-delivery-evidence').hidden = !receipt;
+    $('improvement-delivery-check').textContent = check
+      ? `${check.agent ? 'Agente local' : 'Prueba previa'} · ${states[check.state]} · ${check.finished_at} UTC · Base ${check.base_commit} · Prueba ${check.id}`
+      : 'Evidencia de pruebas';
+    $('improvement-delivery-log').textContent = check
+      ? check.output + (check.truncated ? '\n\nSalida recortada.' : '') : '';
   }
 
   const proposalBusy = () => ['generating','applying'].includes(proposal?.state);
@@ -129,6 +147,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
       : data.test_error || '';
 
     renderProposal(data.proposal);
+    renderDelivery(data.delivery);
     detail.hidden = false;
     $('improvement-title').textContent = active.objective;
     $('improvement-criterion').textContent = 'Aceptación · ' + active.acceptance;
@@ -182,6 +201,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
     active = undefined;
     selectedCheck = undefined;
     renderProposal(undefined);
+    renderDelivery(null);
     detail.hidden = true;
     if (tasks.length) await refresh(ticket);
     else status.textContent = 'Todavía no hay tareas.';
@@ -315,10 +335,8 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
     }
     void action(async ticket => {
       const path = taskURL();
-      const directory = active.directory;
       try {
         await api(path + '/review', {proposal:proposal.id, approve});
-        if (approve && ticket === epoch && visible) open(directory, true);
         if (runTests) await api(path + '/test', {});
       } finally {
         await refresh(ticket);
@@ -332,6 +350,10 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
   $('improvement-approve').onclick = () => review(true, false);
   $('improvement-approve-test').onclick = () => review(true, true);
   $('improvement-discard').onclick = () => review(false, false);
+  prepareDelivery.onclick = () => void action(async ticket => {
+    await api(taskURL() + '/delivery', {proposal:proposal.id});
+    await refresh(ticket);
+  });
 
   $('improvement-back-chat').onclick = goChat;
   panel.addEventListener('toggle', () => {
@@ -374,6 +396,7 @@ export function setupImprovements(api, {source, open, hasDraft, goChat}) {
       clearSuggestions();
       suggestionTask = undefined;
       renderProposal(undefined);
+      renderDelivery(null);
       list.replaceChildren();
       detail.hidden = true;
       panel.open = false;

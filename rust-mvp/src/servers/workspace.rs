@@ -128,10 +128,20 @@ async fn remote(app: &App, session: &str, input: Request) -> Api<Value> {
     if let Operation::Search { query } = &input.operation {
         validate_search(query)?;
     }
-    let id = app
-        .db
-        .chat_server_id(session)?
-        .ok_or_else(|| bad("Este chat no está vinculado a un servidor."))?;
+    let id = app.db.chat_server_id(session)?;
+    if let Some(folder) = app.db.chat_folder(session)? {
+        if folder.server_id.as_deref() != id.as_deref() || id.is_none() {
+            return Err(conflict(
+                "El servidor SSH guardado para esta carpeta no está disponible.",
+            ));
+        }
+        if folder.directory != input.directory {
+            return Err(conflict(
+                "La ruta solicitada no coincide con la carpeta vinculada.",
+            ));
+        }
+    }
+    let id = id.ok_or_else(|| bad("Este chat no está vinculado a un servidor."))?;
     let password = test_password(Some(Json(TestInput {
         password: input.password,
     })))?;
@@ -196,6 +206,7 @@ async fn remote(app: &App, session: &str, input: Request) -> Api<Value> {
             bad("El asistente admite archivos visibles del proyecto y omite rutas de credenciales.")
         }
         Some("file") => bad("El editor SSH admite archivos regulares UTF-8 de hasta 64 KiB."),
+        Some("missing") => bad("No se encontró la carpeta o el archivo en el VPS."),
         Some("permission") => {
             bad("No se pudo acceder o guardar. Revisá la ruta y los permisos del VPS.")
         }
@@ -304,6 +315,7 @@ struct LocalProposalRequest {
     path: String,
     expected: String,
     instruction: String,
+    session: Option<String>,
 }
 
 struct ProposalInput {
@@ -465,7 +477,9 @@ async fn propose_local(
         ));
     }
     let _active = app.workspace_proposals.reserve(&app)?;
-    let directory = editor::proposal_directory(input.directory).await?;
+    let directory =
+        crate::workbench::editor_directory(&app, input.session.as_deref(), input.directory).await?;
+    let directory = editor::proposal_directory(directory).await?;
     let file = editor::open_file(directory.clone(), input.path.clone()).await?;
     if file.revision != input.expected {
         return Err(conflict(

@@ -1,4 +1,4 @@
-use super::{local_directory, require_live};
+use super::{editor_directory, local_directory, require_live};
 use crate::{Api, ApiError, App, bad, conflict, missing, unavailable};
 use axum::{
     Json, Router,
@@ -24,6 +24,7 @@ pub(super) static WRITES: Mutex<()> = Mutex::new(());
 struct Location {
     directory: String,
     path: String,
+    session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +34,7 @@ struct Save {
     path: String,
     revision: String,
     text: String,
+    session: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +97,10 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 pub(super) fn resolve(directory: &str, relative: &str) -> Api<PathBuf> {
+    resolve_at(directory, relative, false)
+}
+
+fn resolve_at(directory: &str, relative: &str, bound: bool) -> Api<PathBuf> {
     if directory.trim().is_empty() || relative.len() > 4096 {
         return Err(bad(
             "Elegí una carpeta local y una ruta válida dentro del proyecto.",
@@ -103,6 +109,9 @@ pub(super) fn resolve(directory: &str, relative: &str) -> Api<PathBuf> {
     let root = local_directory(Some(directory))?
         .canonicalize()
         .map_err(path_error)?;
+    if bound && root.as_os_str() != Path::new(directory).as_os_str() {
+        return Err(conflict("Cambió la ubicación de la carpeta vinculada."));
+    }
     if root.components().any(|part| {
         part.as_os_str().to_str().is_some_and(|name| {
             name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".jj")
@@ -148,8 +157,9 @@ pub(super) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Api<T> + 
 
 async fn list(State(app): State<Arc<App>>, Json(input): Json<Location>) -> Api<Json<Listing>> {
     require_live(&app)?;
+    let directory = editor_directory(&app, input.session.as_deref(), input.directory).await?;
     blocking(move || {
-        let path = resolve(&input.directory, &input.path)?;
+        let path = resolve_at(&directory, &input.path, input.session.is_some())?;
         let mut entries = Vec::new();
         for item in fs::read_dir(path).map_err(path_error)? {
             let item = item.map_err(path_error)?;
@@ -240,7 +250,10 @@ pub(super) fn document(bytes: &[u8], permissions: &fs::Permissions) -> Api<Docum
 
 async fn open(State(app): State<Arc<App>>, Json(input): Json<Location>) -> Api<Json<Document>> {
     require_live(&app)?;
-    Ok(Json(open_file(input.directory, input.path).await?))
+    let directory = editor_directory(&app, input.session.as_deref(), input.directory).await?;
+    Ok(Json(
+        open_file_at(directory, input.path, input.session.is_some()).await?,
+    ))
 }
 
 pub(crate) async fn proposal_directory(directory: String) -> Api<String> {
@@ -265,8 +278,12 @@ pub(crate) async fn proposal_directory(directory: String) -> Api<String> {
 }
 
 pub(crate) async fn open_file(directory: String, path: String) -> Api<Document> {
+    open_file_at(directory, path, false).await
+}
+
+async fn open_file_at(directory: String, path: String, bound: bool) -> Api<Document> {
     blocking(move || {
-        let file = resolve(&directory, &path)?;
+        let file = resolve_at(&directory, &path, bound)?;
         let (bytes, permissions) = read(&file)?;
         document(&bytes, &permissions)
     })
@@ -275,8 +292,16 @@ pub(crate) async fn open_file(directory: String, path: String) -> Api<Document> 
 
 async fn save(State(app): State<Arc<App>>, Json(input): Json<Save>) -> Api<Json<Document>> {
     require_live(&app)?;
+    let directory = editor_directory(&app, input.session.as_deref(), input.directory).await?;
     Ok(Json(
-        save_file(input.directory, input.path, input.revision, input.text).await?,
+        save_file_at(
+            directory,
+            input.path,
+            input.revision,
+            input.text,
+            input.session.is_some(),
+        )
+        .await?,
     ))
 }
 
@@ -286,10 +311,20 @@ pub(crate) async fn save_file(
     expected: String,
     text: String,
 ) -> Api<Document> {
+    save_file_at(directory, relative, expected, text, false).await
+}
+
+async fn save_file_at(
+    directory: String,
+    relative: String,
+    expected: String,
+    text: String,
+    bound: bool,
+) -> Api<Document> {
     blocking(move || {
         let _write = WRITES.lock().unwrap();
         let changed = || conflict("El archivo cambió en disco. Copiá tu borrador o recargá la versión del disco para reconciliar los cambios.");
-        let path = resolve(&directory, &relative)?;
+        let path = resolve_at(&directory, &relative, bound)?;
         let (before, permissions) = read(&path)?;
         if expected != revision(&before) {
             return Err(changed());
@@ -321,7 +356,7 @@ pub(crate) async fn save_file(
         scratch.write_all(&bytes).map_err(path_error)?;
         scratch.as_file().set_permissions(permissions).map_err(path_error)?;
         scratch.as_file().sync_all().map_err(path_error)?;
-        let current = resolve(&directory, &relative)?;
+        let current = resolve_at(&directory, &relative, bound)?;
         if current != path || read(&current)?.0 != before {
             return Err(changed());
         }

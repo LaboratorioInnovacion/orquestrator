@@ -143,6 +143,7 @@ async fn detail(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json
     let task = app.db.improvement_task(&id)?.ok_or_else(missing)?;
     let check = app.db.latest_improvement_check(&id)?;
     let proposal = app.db.latest_improvement_proposal(&id)?;
+    let delivery = super::improvement_delivery::detail(&app, &id, proposal.as_ref())?;
     let test_profile = task_directory(&app, &task.directory).and_then(|directory| {
         improvement_profiles::resolve(&directory, task.test_profile.as_deref())
     });
@@ -151,7 +152,7 @@ async fn detail(State(app): State<Arc<App>>, Path(id): Path<String>) -> Api<Json
         Err(error) => (None, Some(error.1)),
     };
     Ok(Json(
-        json!({"task":task,"check":check,"proposal":proposal,"test":test,"test_error":test_error}),
+        json!({"task":task,"check":check,"proposal":proposal,"test":test,"test_error":test_error,"delivery":delivery}),
     ))
 }
 

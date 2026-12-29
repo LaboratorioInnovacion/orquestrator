@@ -18,6 +18,15 @@ pub struct Session {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
+pub struct ChatFolder {
+    pub directory: String,
+    pub server_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -81,6 +90,10 @@ impl Db {
                 PRIMARY KEY(run,slot)
             ) STRICT;
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+            CREATE TABLE IF NOT EXISTS chat_models (
+                session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                model TEXT NOT NULL
+            ) STRICT;
             BEGIN;
             INSERT INTO events(run,kind,text)
                 SELECT id,'interrupted','El daemon se reinició. Podés volver a enviar el mensaje.' FROM runs WHERE state='running';
@@ -91,20 +104,38 @@ impl Db {
         connection.execute_batch(include_str!("db/memory.sql"))?;
         connection.execute_batch(include_str!("db/servers.sql"))?;
         connection.execute_batch(include_str!("db/improvement.sql"))?;
+        // Keep the exact saved server ID even if the server is deleted. The
+        // separate SSH binding still controls authorization for live operations.
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS chat_folders (
+                session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                directory TEXT NOT NULL,
+                server_id TEXT
+            ) STRICT;",
+        )?;
         Ok(Self(Mutex::new(connection)))
     }
 
     pub fn list(&self) -> Result<Vec<ChatActivity>> {
         let conn = self.0.lock().unwrap();
-        conn.prepare("SELECT s.id,s.title,r.id,r.state,binding.server_id FROM sessions s
+        conn.prepare("SELECT s.id,s.title,r.id,r.state,COALESCE(folder.server_id,binding.server_id),
+                   project_binding.project,folder.directory FROM sessions s
             LEFT JOIN chat_server_bindings binding ON binding.session=s.id
+            LEFT JOIN chat_project_bindings project_binding ON project_binding.session=s.id
+            LEFT JOIN chat_folders folder ON folder.session=s.id
             LEFT JOIN runs r ON r.rowid=(SELECT rowid FROM runs WHERE session=s.id ORDER BY rowid DESC LIMIT 1)
             WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE session=s.id)
               AND NOT EXISTS (SELECT 1 FROM plan_drafts WHERE session=s.id)
             ORDER BY s.rowid DESC LIMIT 250")?
             .query_map([], |row| {
                 Ok(ChatActivity {
-                    session: Session { id: row.get(0)?, title: row.get(1)?, server_id: row.get(4)? },
+                    session: Session {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        server_id: row.get(4)?,
+                        project_id: row.get(5)?,
+                        directory: row.get(6)?,
+                    },
                     last_run: row.get(2)?,
                     last_state: row.get(3)?,
                 })
@@ -112,7 +143,13 @@ impl Db {
             .collect()
     }
 
-    pub fn create(&self, title: String, server_id: Option<String>) -> Result<Option<Session>> {
+    pub fn create(
+        &self,
+        title: String,
+        server_id: Option<String>,
+        project_id: Option<String>,
+        directory: Option<String>,
+    ) -> Result<Option<Session>> {
         let id = Uuid::new_v4().to_string();
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
@@ -126,12 +163,46 @@ impl Db {
                 return Ok(None);
             }
         }
+        if let Some(project) = &project_id {
+            let inserted = tx.execute(
+                "INSERT INTO chat_project_bindings(session,project) SELECT ?1,id FROM projects WHERE id=?2",
+                params![id, project],
+            )?;
+            if inserted == 0 {
+                return Ok(None);
+            }
+        }
+        if let Some(path) = &directory {
+            tx.execute(
+                "INSERT INTO chat_folders(session,directory,server_id) VALUES(?1,?2,?3)",
+                params![id, path, server_id],
+            )?;
+        }
         tx.commit()?;
         Ok(Some(Session {
             id,
             title,
             server_id,
+            project_id,
+            directory,
         }))
+    }
+
+    pub fn chat_folder(&self, session: &str) -> Result<Option<ChatFolder>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT directory,server_id FROM chat_folders WHERE session=?1",
+                [session],
+                |row| {
+                    Ok(ChatFolder {
+                        directory: row.get(0)?,
+                        server_id: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
     }
 
     pub fn exists(&self, session: &str) -> Result<bool> {
@@ -267,6 +338,27 @@ impl Db {
     pub fn select(&self, model: &str) -> Result<()> {
         self.0.lock().unwrap().execute(
             "INSERT INTO settings VALUES('model',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [model]
+        )?;
+        Ok(())
+    }
+
+    pub fn chat_model(&self, session: &str) -> Result<Option<String>> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT model FROM chat_models WHERE session=?1",
+                [session],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub fn select_chat_model(&self, session: &str, model: &str) -> Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO chat_models VALUES(?1,?2)
+             ON CONFLICT(session) DO UPDATE SET model=excluded.model",
+            params![session, model],
         )?;
         Ok(())
     }

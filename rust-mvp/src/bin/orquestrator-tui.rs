@@ -52,6 +52,28 @@ struct Run {
 struct Settings {
     selected: Option<String>,
     models: Vec<Model>,
+    demo: bool,
+    api_mode: Option<bool>,
+    connected: Option<bool>,
+    diagnostic: Option<String>,
+    link: Option<Device>,
+    link_account: Option<usize>,
+}
+
+impl Settings {
+    fn can_connect(&self) -> bool {
+        !self.demo
+            && self.api_mode == Some(false)
+            && !self.link.as_ref().is_some_and(|link| {
+                matches!(link.state.as_str(), "starting" | "waiting")
+                    && self.link_account != Some(0)
+            })
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelSelection {
+    selected: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -84,10 +106,11 @@ enum Menu {
     Commands,
     Sessions,
     Models,
+    Connect,
     Device,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     New,
     Sessions,
@@ -98,16 +121,19 @@ enum Command {
 }
 
 impl Command {
-    fn entries() -> Vec<(Self, &'static str, &'static str)> {
-        vec![
-            (Self::New, "Nueva sesión", "ctrl+n"),
-            (Self::Sessions, "Abrir sesión", "ctrl+o"),
-            (Self::Models, "Cambiar modelo", "ctrl+t"),
-            (Self::Link, "Vincular Codex", ""),
-            (Self::Cancel, "Cancelar ejecución", "esc"),
-            (Self::Quit, "Salir", "ctrl+c"),
-        ]
-    }
+    const ENTRIES: [(Self, &'static str, &'static str, &'static str); 6] = [
+        (Self::Link, "/connect", "Conexión y cuenta", ""),
+        (Self::Models, "/models", "Cambiar modelo", "ctrl+t"),
+        (Self::New, "/new", "Nueva sesión", "ctrl+n"),
+        (Self::Sessions, "/sessions", "Abrir sesión", "ctrl+o"),
+        (Self::Cancel, "", "Cancelar ejecución", "esc"),
+        (Self::Quit, "", "Salir", "ctrl+c"),
+    ];
+}
+
+enum PickerData {
+    Models(Settings, Option<ModelSelection>),
+    Connect(Settings),
 }
 
 struct Chat {
@@ -116,6 +142,11 @@ struct Chat {
     history: Vec<Run>,
     sessions: Vec<Session>,
     settings: Settings,
+    chat_model: Option<String>,
+    connection: Option<Settings>,
+    picker: Option<JoinHandle<io::Result<PickerData>>>,
+    models_ready: bool,
+    menu_error: Option<String>,
     active: Option<String>,
     watcher: Option<JoinHandle<()>>,
     updates: mpsc::Sender<Update>,
@@ -130,10 +161,88 @@ struct Chat {
 }
 
 impl Chat {
-    fn menu(&mut self, menu: Menu) {
-        self.menu = Some(menu);
+    fn new(client: LocalClient, settings: Settings, updates: mpsc::Sender<Update>) -> Self {
+        Self {
+            client,
+            current: None,
+            history: vec![],
+            sessions: vec![],
+            settings,
+            chat_model: None,
+            connection: None,
+            picker: None,
+            models_ready: false,
+            menu_error: None,
+            active: None,
+            watcher: None,
+            updates,
+            input: String::new(),
+            cursor: 0,
+            notice: String::new(),
+            menu: None,
+            filter: String::new(),
+            selection: 0,
+            device: None,
+            scroll: 0,
+        }
+    }
+
+    fn set_menu(&mut self, menu: Option<Menu>) {
+        if let Some(task) = self.picker.take() {
+            task.abort();
+        }
+        self.menu = menu;
+        self.models_ready = false;
+        self.menu_error = None;
         self.selection = 0;
         self.filter.clear();
+    }
+
+    fn open_picker(&mut self, menu: Menu) {
+        self.set_menu(Some(menu));
+        self.connection = None;
+        let client = self.client.clone();
+        let path = self.session_model_path();
+        self.picker = Some(tokio::spawn(async move {
+            let settings = client.get("/settings").await?;
+            if menu == Menu::Connect {
+                return Ok(PickerData::Connect(settings));
+            }
+            let model = match path {
+                Some(path) => Some(client.get(&path).await?),
+                None => None,
+            };
+            Ok(PickerData::Models(settings, model))
+        }));
+    }
+
+    fn finish_picker(&mut self, result: io::Result<PickerData>) {
+        self.picker = None;
+        match result {
+            Ok(PickerData::Models(settings, model)) => {
+                self.settings = settings;
+                self.chat_model = model.and_then(|model| model.selected);
+                self.models_ready = true;
+            }
+            Ok(PickerData::Connect(settings)) => self.connection = Some(settings),
+            Err(error) => self.menu_error = Some(error.to_string()),
+        }
+    }
+
+    fn session_model_path(&self) -> Option<String> {
+        self.current
+            .as_ref()
+            .map(|session| format!("/sessions/{}/model", session.id))
+    }
+
+    fn effective_model(&self) -> Option<&str> {
+        if self.settings.demo {
+            Some("demo")
+        } else {
+            self.chat_model
+                .as_deref()
+                .or(self.settings.selected.as_deref())
+        }
     }
 
     async fn load(&mut self, session: Session) -> io::Result<()> {
@@ -141,8 +250,13 @@ impl Chat {
             .client
             .get(&format!("/sessions/{}/runs", session.id))
             .await?;
+        let model: ModelSelection = self
+            .client
+            .get(&format!("/sessions/{}/model", session.id))
+            .await?;
         self.reset();
         self.current = Some(session);
+        self.chat_model = model.selected;
         self.set_history(history);
         Ok(())
     }
@@ -187,6 +301,7 @@ impl Chat {
             task.abort();
         }
         self.current = None;
+        self.chat_model = None;
         self.history.clear();
         self.active = None;
         self.input.clear();
@@ -212,9 +327,9 @@ impl Chat {
         if prompt.is_empty() || self.active.is_some() {
             return Ok(());
         }
-        if self.settings.selected.is_none() {
+        if self.current.is_none() && self.effective_model().is_none() {
             return Err(io::Error::other(
-                "Elegí un modelo desde la paleta de comandos.",
+                "Seleccione un modelo predeterminado con /models.",
             ));
         }
         if self.current.is_none() {
@@ -250,21 +365,15 @@ impl Chat {
     }
 
     async fn action(&mut self, command: Command) -> io::Result<bool> {
-        self.menu = None;
+        self.set_menu(None);
         match command {
             Command::New => self.reset(),
             Command::Sessions => {
                 self.sessions = self.client.get("/sessions").await?;
-                self.menu(Menu::Sessions);
+                self.set_menu(Some(Menu::Sessions));
             }
-            Command::Models => {
-                self.settings = self.client.get("/settings").await?;
-                self.menu(Menu::Models);
-            }
-            Command::Link => {
-                self.device = Some(self.client.post("/codex/device", json!({})).await?);
-                self.menu(Menu::Device);
-            }
+            Command::Models => self.open_picker(Menu::Models),
+            Command::Link => self.open_picker(Menu::Connect),
             Command::Cancel => {
                 if let Some(id) = &self.active {
                     let _: Value = self
@@ -283,12 +392,43 @@ impl Chat {
         text.to_lowercase().contains(&self.filter.to_lowercase())
     }
 
+    fn commands(
+        &self,
+    ) -> impl Iterator<Item = (Command, &'static str, &'static str, &'static str)> + '_ {
+        let filter = self.filter.to_lowercase();
+        Command::ENTRIES
+            .into_iter()
+            .filter(move |(_, slash, label, _)| {
+                if filter.starts_with('/') {
+                    slash.starts_with(&filter)
+                } else {
+                    slash.trim_start_matches('/').starts_with(&filter)
+                        || label.to_lowercase().contains(&filter)
+                }
+            })
+    }
+
+    fn models(&self) -> impl Iterator<Item = &Model> {
+        self.settings.models.iter().filter(|model| {
+            self.models_ready
+                && !self.settings.demo
+                && self.settings.diagnostic.is_none()
+                && (self.matches(&model.name) || self.matches(&model.id))
+        })
+    }
+
     fn entries(&self) -> Vec<(String, String)> {
         match self.menu {
-            Some(Menu::Commands) => Command::entries()
-                .into_iter()
-                .filter(|(_, label, _)| self.matches(label))
-                .map(|(_, label, key)| (label.into(), key.into()))
+            Some(Menu::Commands) => self
+                .commands()
+                .map(|(_, slash, label, key)| {
+                    let name = if slash.is_empty() {
+                        label.into()
+                    } else {
+                        format!("{slash}  {label}")
+                    };
+                    (name, key.into())
+                })
                 .collect(),
             Some(Menu::Sessions) => self
                 .sessions
@@ -297,10 +437,7 @@ impl Chat {
                 .map(|session| (session.title.clone(), String::new()))
                 .collect(),
             Some(Menu::Models) => self
-                .settings
-                .models
-                .iter()
-                .filter(|model| self.matches(&model.name) || self.matches(&model.id))
+                .models()
                 .map(|model| (model.name.clone(), model.id.clone()))
                 .collect(),
             _ => vec![],
@@ -310,11 +447,8 @@ impl Chat {
     async fn select(&mut self) -> io::Result<bool> {
         match self.menu {
             Some(Menu::Commands) => {
-                if let Some((command, _, _)) = Command::entries()
-                    .into_iter()
-                    .filter(|(_, label, _)| self.matches(label))
-                    .nth(self.selection)
-                {
+                let command = self.commands().nth(self.selection).map(|entry| entry.0);
+                if let Some(command) = command {
                     return self.action(command).await;
                 }
             }
@@ -327,29 +461,38 @@ impl Chat {
                     .cloned()
                 {
                     self.load(session).await?;
-                    self.menu = None;
+                    self.set_menu(None);
                 }
             }
             Some(Menu::Models) => {
-                if let Some(model) = self
-                    .settings
-                    .models
-                    .iter()
-                    .filter(|m| self.matches(&m.name) || self.matches(&m.id))
+                let model = self
+                    .models()
                     .nth(self.selection)
-                {
-                    let _: Value = self
+                    .map(|model| model.id.clone());
+                if let Some(model) = model {
+                    let session = self.session_model_path();
+                    let path = session.as_deref().unwrap_or("/model");
+                    match self
                         .client
-                        .post("/model", json!({"model":model.id}))
-                        .await?;
-                    self.settings.selected = Some(model.id.clone());
-                    self.menu = None;
+                        .post::<ModelSelection>(path, json!({"model":model}))
+                        .await
+                    {
+                        Ok(result) => {
+                            if session.is_some() {
+                                self.chat_model = result.selected;
+                            } else {
+                                self.settings.selected = result.selected;
+                            }
+                            self.set_menu(None);
+                        }
+                        Err(error) => self.menu_error = Some(error.to_string()),
+                    }
                 }
             }
             Some(Menu::Device) if self.device.as_ref().is_some_and(|d| d.state == "waiting") => {
                 open_url(LINK)?;
             }
-            Some(Menu::Device) | None => {}
+            Some(Menu::Connect | Menu::Device) | None => {}
         }
         Ok(false)
     }
@@ -391,26 +534,47 @@ impl Chat {
                 return self.action(command).await;
             }
             if key.code == KeyCode::Char('p') {
-                self.menu(Menu::Commands);
+                self.set_menu(Some(Menu::Commands));
                 return Ok(false);
             }
         }
         if self.menu.is_some() {
             match key.code {
-                KeyCode::Esc => self.menu = None,
+                KeyCode::Esc => self.set_menu(None),
+                KeyCode::Char('s' | 'S')
+                    if self.menu == Some(Menu::Connect)
+                        && (key.modifiers - KeyModifiers::SHIFT).is_empty()
+                        && key.kind == KeyEventKind::Press =>
+                {
+                    if self.connection.as_ref().is_some_and(Settings::can_connect) {
+                        match self.client.post("/codex/device", json!({})).await {
+                            Ok(device) => {
+                                self.device = Some(device);
+                                self.set_menu(Some(Menu::Device));
+                            }
+                            Err(error) => self.menu_error = Some(error.to_string()),
+                        }
+                    }
+                }
                 KeyCode::Up => self.selection = self.selection.saturating_sub(1),
                 KeyCode::Down => {
                     self.selection =
                         (self.selection + 1).min(self.entries().len().saturating_sub(1))
                 }
                 KeyCode::Enter => return self.select().await,
-                KeyCode::Char(c) if !ctrl => {
+                KeyCode::Char(c)
+                    if !ctrl && !matches!(self.menu, Some(Menu::Connect | Menu::Device)) =>
+                {
                     self.filter.push(c);
                     self.selection = 0;
                 }
                 KeyCode::Backspace => {
-                    self.filter.pop();
-                    self.selection = 0;
+                    if self.menu == Some(Menu::Commands) && self.filter == "/" {
+                        self.set_menu(None);
+                    } else {
+                        self.filter.pop();
+                        self.selection = 0;
+                    }
                 }
                 _ => {}
             }
@@ -418,7 +582,10 @@ impl Chat {
         }
         match key.code {
             KeyCode::Esc => return self.action(Command::Cancel).await,
-            KeyCode::Char('/') if self.input.is_empty() && !ctrl => self.menu(Menu::Commands),
+            KeyCode::Char('/') if self.input.is_empty() && !ctrl => {
+                self.set_menu(Some(Menu::Commands));
+                self.filter.push('/');
+            }
             KeyCode::Char(c) if !ctrl => self.insert(c.encode_utf8(&mut [0; 4])),
             KeyCode::Backspace => {
                 let previous = self.previous();
@@ -542,11 +709,7 @@ fn render(frame: &mut Frame, app: &Chat) {
         Constraint::Length(2),
     ])
     .areas(area);
-    let model = app
-        .settings
-        .selected
-        .as_deref()
-        .unwrap_or("Elegí un modelo");
+    let model = app.effective_model().unwrap_or("Elegí un modelo");
     frame.render_widget(
         Paragraph::new(if let Some(session) = &app.current {
             plain(&session.title)
@@ -716,9 +879,12 @@ fn draw_prompt(frame: &mut Frame, area: Rect, input: &str, model: &str, app: &Ch
 fn draw_menu(frame: &mut Frame, app: &Chat, menu: Menu) {
     let area = centered(frame.area(), 68, 16);
     let title = match menu {
+        Menu::Commands if app.filter.starts_with('/') => "Comandos /",
         Menu::Commands => "Comandos",
         Menu::Sessions => "Sesiones",
-        Menu::Models => "Modelos",
+        Menu::Models if app.current.is_some() => "Modelos · Este chat",
+        Menu::Models => "Modelos · Predeterminado para chats sin modelo propio",
+        Menu::Connect => "Conexión",
         Menu::Device => "Vincular Codex",
     };
     frame.render_widget(Clear, area);
@@ -728,6 +894,13 @@ fn draw_menu(frame: &mut Frame, app: &Chat, menu: Menu) {
         .style(Style::default().bg(PANEL));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    if menu == Menu::Connect {
+        frame.render_widget(
+            Paragraph::new(connection_lines(app)).wrap(Wrap { trim: true }),
+            inner,
+        );
+        return;
+    }
     if menu == Menu::Device {
         let state = app.device.as_ref();
         let lines = match state.map(|device| device.state.as_str()) {
@@ -739,28 +912,75 @@ fn draw_menu(frame: &mut Frame, app: &Chat, menu: Menu) {
                 ))
                 .fg(ACCENT),
                 Line::from(LINK),
-                Line::from("Enter para abrir OpenAI. Esc para volver."),
+                Line::from("Enter para abrir OpenAI."),
+                Line::from("Esc para volver sin cancelar la vinculación."),
             ],
             Some("failed") => vec![Line::from(plain(
                 state
                     .and_then(|device| device.message.as_deref())
                     .unwrap_or("Error de vinculación."),
             ))],
-            _ => vec![Line::from("Solicitando el código de dispositivo…")],
+            _ => vec![
+                Line::from("Solicitando el código de dispositivo…"),
+                Line::from("Esc para volver sin cancelar la vinculación."),
+            ],
         };
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
         return;
     }
-    let [search, list, hint] = Layout::vertical([
-        Constraint::Length(2),
+    let (summary, controls) = if menu == Menu::Models {
+        let summary = if app.models_ready {
+            let label = match (&app.current, &app.chat_model) {
+                (None, _) => "Predeterminado",
+                (Some(_), Some(_)) => "Modelo efectivo (de este chat)",
+                (Some(_), None) => "Modelo efectivo (hereda el predeterminado)",
+            };
+            format!(
+                "{label}: {}",
+                plain(app.effective_model().unwrap_or("ninguno"))
+            )
+        } else {
+            String::new()
+        };
+        let controls = app
+            .menu_error
+            .as_ref()
+            .filter(|_| app.models_ready)
+            .map(|error| format!("No se guardó el modelo: {}", plain(error)))
+            .unwrap_or_default();
+        (summary, controls)
+    } else {
+        (String::new(), String::new())
+    };
+    let [summary_area, search, status, list, hint] = Layout::vertical([
+        Constraint::Length(if summary.is_empty() { 0 } else { 2 }),
+        Constraint::Length(1),
+        Constraint::Length(if controls.is_empty() { 0 } else { 2 }),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
     .areas(inner);
     frame.render_widget(
-        Paragraph::new(format!("Buscar: {}", plain(&app.filter))).fg(ACCENT),
-        search,
+        Paragraph::new(summary).wrap(Wrap { trim: true }),
+        summary_area,
     );
+    frame.render_widget(
+        Paragraph::new(controls)
+            .fg(ACCENT)
+            .wrap(Wrap { trim: true }),
+        status,
+    );
+    let query = format!("Buscar: {}", plain(&app.filter));
+    let width = search.width as usize;
+    if width > 0 && search.height > 0 {
+        let offset = Line::raw(&query).width().saturating_sub(width - 1);
+        let column = Line::raw(&query).width() - offset;
+        frame.render_widget(
+            Paragraph::new(query).fg(ACCENT).scroll((0, offset as u16)),
+            search,
+        );
+        frame.set_cursor_position((search.x + column as u16, search.y));
+    }
     let entries: Vec<_> = app
         .entries()
         .into_iter()
@@ -772,7 +992,22 @@ fn draw_menu(frame: &mut Frame, app: &Chat, menu: Menu) {
         })
         .collect();
     if entries.is_empty() {
-        frame.render_widget(Paragraph::new("Sin resultados").fg(MUTED), list);
+        let message = match menu {
+            Menu::Models if app.picker.is_some() => "Cargando modelos…".into(),
+            Menu::Models if !app.models_ready => format!(
+                "No se pudieron cargar los modelos: {}",
+                plain(app.menu_error.as_deref().unwrap_or("error desconocido"))
+            ),
+            Menu::Models if app.settings.demo => "La demo usa un modelo simulado fijo.".into(),
+            Menu::Models if app.settings.diagnostic.is_some() => format!(
+                "No se pudo cargar el catálogo: {}",
+                plain(app.settings.diagnostic.as_deref().unwrap_or_default())
+            ),
+            Menu::Models if app.settings.models.is_empty() => "No hay modelos disponibles.".into(),
+            Menu::Commands => "No hay comandos que coincidan.".into(),
+            _ => "Sin resultados".into(),
+        };
+        frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), list);
     } else {
         let mut state =
             ListState::default().with_selected(Some(app.selection.min(entries.len() - 1)));
@@ -788,6 +1023,63 @@ fn draw_menu(frame: &mut Frame, app: &Chat, menu: Menu) {
         Paragraph::new("↑ ↓ navegar     enter seleccionar     esc cerrar").fg(MUTED),
         hint,
     );
+}
+
+fn connection_lines(app: &Chat) -> Vec<Line<'static>> {
+    let mut lines = vec![];
+    if app.picker.is_some() {
+        lines.push(Line::from("Consultando el modo de conexión…"));
+    } else if let Some(settings) = &app.connection {
+        if settings.demo {
+            lines.push(Line::from("Modo demo · Sin proveedor ni cuenta real."));
+        } else {
+            match settings.api_mode {
+                Some(true) => {
+                    lines.push(Line::from("OpenAI · Clave de API"));
+                    lines.push(Line::from(
+                        "La vinculación por código no está disponible en este modo.",
+                    ));
+                }
+                Some(false) => {
+                    lines.push(Line::from("OpenAI · Cuenta principal de Codex"));
+                    lines.push(Line::from(
+                        match (settings.connected, &settings.diagnostic) {
+                            (_, Some(_)) | (None, _) => {
+                                "Estado de la cuenta: no se pudo verificar."
+                            }
+                            (Some(true), _) => "Estado de la cuenta: conectada.",
+                            (Some(false), _) => "Estado de la cuenta: no conectada.",
+                        },
+                    ));
+                    if settings.can_connect() {
+                        let action = if settings.link.as_ref().is_some_and(|link| {
+                            matches!(link.state.as_str(), "starting" | "waiting")
+                        }) {
+                            "S para confirmar y continuar la vinculación en curso."
+                        } else {
+                            "S para confirmar e iniciar la vinculación por código."
+                        };
+                        lines.push(Line::from(action).fg(ACCENT));
+                    } else {
+                        lines.push(Line::from("Otra cuenta tiene una vinculación en curso."));
+                    }
+                }
+                None => lines.push(Line::from(
+                    "OpenAI · No se pudo determinar el modo de cuenta.",
+                )),
+            }
+        }
+    }
+    if let Some(error) = &app.menu_error {
+        let context = if app.connection.is_some() {
+            "No se pudo iniciar la vinculación"
+        } else {
+            "No se pudo consultar la conexión"
+        };
+        lines.push(Line::from(format!("{context}: {}", plain(error))));
+    }
+    lines.push(Line::from("Esc para volver."));
+    lines
 }
 
 #[tokio::main]
@@ -807,24 +1099,7 @@ async fn main() -> io::Result<()> {
 async fn terminal(client: LocalClient) -> io::Result<()> {
     let settings = client.get("/settings").await?;
     let (tx, mut rx) = mpsc::channel(128);
-    let mut app = Chat {
-        client,
-        current: None,
-        history: vec![],
-        sessions: vec![],
-        settings,
-        active: None,
-        watcher: None,
-        updates: tx,
-        input: String::new(),
-        cursor: 0,
-        notice: String::new(),
-        menu: None,
-        filter: String::new(),
-        selection: 0,
-        device: None,
-        scroll: 0,
-    };
+    let mut app = Chat::new(client, settings, tx);
     let mut events = EventStream::new();
     let mut tick = time::interval(Duration::from_secs(2));
     let mut terminal = ratatui::init();
@@ -842,7 +1117,10 @@ async fn terminal(client: LocalClient) -> io::Result<()> {
                     _=>{},
                 },
                 update=rx.recv()=>{if let Some(update)=update{app.received(update);}},
-                _=tick.tick(), if app.menu==Some(Menu::Device) || (app.current.is_some() && app.active.is_none())=>{
+                result=async { app.picker.as_mut().unwrap().await }, if app.picker.is_some()=>{
+                    app.finish_picker(result.unwrap_or_else(|_| Err(io::Error::other("La consulta se interrumpió."))));
+                },
+                _=tick.tick(), if app.menu==Some(Menu::Device) || (app.menu.is_none() && app.current.is_some() && app.active.is_none())=>{
                     if app.menu == Some(Menu::Device) {
                         match app.client.get::<Device>("/codex/device").await {
                             Ok(device) if device.state=="authorized"=>{
@@ -863,3 +1141,7 @@ async fn terminal(client: LocalClient) -> io::Result<()> {
     ratatui::restore();
     result
 }
+
+#[cfg(test)]
+#[path = "orquestrator-tui/tests.rs"]
+mod tests;

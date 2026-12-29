@@ -240,6 +240,8 @@ try:
     response = {"data": execute(request)}
 except WorkspaceError as error:
     response = {"error": str(error)}
+except FileNotFoundError:
+    response = {"error": "missing"}
 except (NotADirectoryError, IsADirectoryError):
     response = {"error": "path"}
 except (OSError, UnicodeError):

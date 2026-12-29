@@ -10,7 +10,7 @@ use std::{fmt::Write as _, path::Path, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-static MUTATIONS: Mutex<()> = Mutex::const_new(());
+pub(super) static MUTATIONS: Mutex<()> = Mutex::const_new(());
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -317,14 +317,42 @@ async fn select_model(
     State(app): State<Arc<App>>,
     Json(body): Json<Selection>,
 ) -> Api<Json<Value>> {
+    validate_model(&app, &body.model).await?;
+    app.db.select(&body.model)?;
+    Ok(Json(json!({"selected":body.model})))
+}
+
+async fn validate_model(app: &App, model: &str) -> Api<()> {
     let Provider::Codex(client) = &app.provider else {
         return Err(bad("La demo usa un modelo simulado."));
     };
     let (_, catalog) = client.models().await.map_err(unavailable)?;
-    if !catalog.iter().any(|entry| entry.id == body.model) {
-        return Err(bad("Elegí un modelo del catálogo conectado."));
+    if !catalog.iter().any(|entry| entry.id == model) {
+        return Err(bad("Selecciona un modelo del catálogo conectado."));
     }
-    app.db.select(&body.model)?;
+    Ok(())
+}
+
+async fn chat_model(
+    State(app): State<Arc<App>>,
+    RoutePath(session): RoutePath<String>,
+) -> Api<Json<Value>> {
+    if !app.db.exists(&session)? {
+        return Err(missing());
+    }
+    Ok(Json(json!({"selected":app.db.chat_model(&session)?})))
+}
+
+async fn select_chat_model(
+    State(app): State<Arc<App>>,
+    RoutePath(session): RoutePath<String>,
+    Json(body): Json<Selection>,
+) -> Api<Json<Value>> {
+    if !app.db.exists(&session)? {
+        return Err(missing());
+    }
+    validate_model(&app, &body.model).await?;
+    app.db.select_chat_model(&session, &body.model)?;
     Ok(Json(json!({"selected":body.model})))
 }
 
@@ -336,6 +364,8 @@ async fn sessions(State(app): State<Arc<App>>) -> Api<Json<Vec<db::ChatActivity>
 struct NewSession {
     title: String,
     server_id: Option<String>,
+    project_id: Option<String>,
+    directory: Option<String>,
 }
 
 async fn create(
@@ -346,11 +376,26 @@ async fn create(
     if title.is_empty() || title.chars().count() > 120 {
         return Err(bad("Escribí un nombre de hasta 120 caracteres."));
     }
+    let directory = match body.directory {
+        Some(path) if body.server_id.is_some() => Some(workbench::remote_folder(&path)?),
+        Some(path) => Some(workbench::canonical_chat_folder(path).await?),
+        None => None,
+    };
     Ok(Json(
         app.db
-            .create(title.to_owned(), body.server_id)?
+            .create(title.to_owned(), body.server_id, body.project_id, directory)?
             .ok_or_else(missing)?,
     ))
+}
+
+async fn chat_context(
+    State(app): State<Arc<App>>,
+    RoutePath(session): RoutePath<String>,
+) -> Api<Json<Option<db::memory::ChatContext>>> {
+    if !app.db.exists(&session)? {
+        return Err(missing());
+    }
+    Ok(Json(app.db.chat_context(&session)?))
 }
 
 async fn history(
@@ -385,9 +430,14 @@ async fn start_run(
     if !app.db.exists(&session)? {
         return Err(missing());
     }
-    let model = app
-        .selected_model()?
-        .ok_or_else(|| bad("Primero vinculá Codex y elegí un modelo."))?;
+    let model = match &app.provider {
+        Provider::Demo => Some("demo".to_owned()),
+        Provider::Codex(_) => match app.db.chat_model(&session)? {
+            Some(model) => Some(model),
+            None => app.selected_model()?,
+        },
+    }
+    .ok_or_else(|| bad("Selecciona un modelo disponible antes de enviar el mensaje."))?;
     if !images.is_empty()
         && let Provider::Codex(client) = &app.provider
     {
@@ -396,15 +446,16 @@ async fn start_run(
             .iter()
             .any(|entry| entry.id == model && entry.accepts_images)
         {
-            return Err(bad("Elegí un modelo de Codex que acepte imágenes."));
+            return Err(bad("Selecciona un modelo que acepte imágenes."));
         }
     }
     let id = Uuid::new_v4().to_string();
     let cancellation = app.shutdown.child_token();
-    let past = {
+    let (past, context) = {
         let mut control = app.control.lock().unwrap();
         control.check_run_capacity()?;
         let past = app.db.history(&session)?;
+        let context = app.db.chat_context(&session)?;
         if let Err(error) = app.db.start(&id, &session, prompt, &model, &images) {
             if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(conflict(
@@ -414,23 +465,32 @@ async fn start_run(
             return Err(error.into());
         }
         control.active.insert(id.clone(), cancellation.clone());
-        past
+        (past, context)
     };
+    let mut response = json!({"run":id});
+    if let Some(context) = &context {
+        response["project_context"] = json!(context);
+    }
     tokio::spawn(run(
         app,
         id.clone(),
         model,
         prompt.to_owned(),
-        RunKind::Chat { past, images },
+        RunKind::Chat {
+            past,
+            images,
+            context,
+        },
         cancellation,
     ));
-    Ok(Json(json!({"run":id})))
+    Ok(Json(response))
 }
 
 enum RunKind {
     Chat {
         past: Vec<db::Run>,
         images: Vec<chat_images::Image>,
+        context: Option<db::memory::ChatContext>,
     },
     Task(String),
     Plan(db::drafts::DraftRequest),
@@ -486,11 +546,22 @@ async fn run(
             Ok(output)
         }
         Provider::Codex(client) => {
-            let (past, images) = match &kind {
-                RunKind::Chat { past, images } => (past.as_slice(), images.as_slice()),
-                RunKind::Task(_) | RunKind::Plan(_) => (&[][..], &[][..]),
+            let (past, images, context) = match &kind {
+                RunKind::Chat {
+                    past,
+                    images,
+                    context,
+                } => (past.as_slice(), images.as_slice(), context.as_ref()),
+                RunKind::Task(_) | RunKind::Plan(_) => (&[][..], &[][..], None),
             };
             let mut used = prompt.len();
+            let mut messages = Vec::new();
+            if let Some(context) = context.filter(|context| context.summary.is_some()) {
+                // This is reference data, not a prior turn or a system instruction.
+                let reference = json!({"project_context":context});
+                used += reference.to_string().len();
+                messages.push(reference);
+            }
             let mut memory = Vec::new();
             for turn in past
                 .iter()
@@ -504,7 +575,6 @@ async fn run(
                 }
                 memory.push((turn.prompt.as_str(), turn.answer.as_str()));
             }
-            let mut messages = Vec::new();
             for (user, assistant) in memory.into_iter().rev() {
                 messages.push(json!({"role":"user","content":user}));
                 messages.push(json!({"role":"assistant","content":assistant}));
@@ -690,6 +760,11 @@ fn router(app: Arc<App>) -> Router {
         .route("/model", post(select_model))
         .route("/sessions", get(sessions).post(create))
         .route(
+            "/sessions/{id}/model",
+            get(chat_model).post(select_chat_model),
+        )
+        .route("/sessions/{id}/context", get(chat_context))
+        .route(
             "/sessions/{id}/runs",
             get(history)
                 .post(start_run)
@@ -820,8 +895,13 @@ async fn spawn_provider(
     Ok((client, child))
 }
 
+fn main() {
+    workbench::maybe_run_chat_shell();
+    daemon_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn daemon_main() {
     if let Some(result) = servers::askpass() {
         std::process::exit(i32::from(result.is_err()));
     }

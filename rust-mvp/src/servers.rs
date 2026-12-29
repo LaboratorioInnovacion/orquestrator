@@ -374,9 +374,14 @@ fn ssh_config(
     relay: Option<&ServerInput>,
     discover: bool,
 ) -> io::Result<tempfile::TempDir> {
-    let dir = tempfile::Builder::new()
-        .prefix("orquestrator-ssh-")
-        .tempdir()?;
+    let mut directory = tempfile::Builder::new();
+    directory.prefix("orquestrator-ssh-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        directory.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let dir = directory.tempdir()?;
     let mut config = String::new();
     let mut keys = String::new();
     host_config(&mut config, "orq-target", target);
@@ -729,17 +734,30 @@ const DEMO_PUBLIC_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID2HjhQK/gh3PJMEZ90y79n6zaLPsoqF3ftPYMwlr4mh";
 const DEMO_FINGERPRINT: &str = "SHA256:c715UMfplO+sNyPF2I/suG1wAiYfCf3UvU7hnN0QpSQ";
 
+pub(crate) const TERMINAL_READY_FILE: &str = "terminal-ready";
+
 pub async fn terminal_command(
     app: &App,
     session: &str,
+    server_id: &str,
     revision: &str,
     password: Option<String>,
 ) -> Api<(portable_pty::CommandBuilder, tempfile::TempDir, String)> {
+    if app.db.chat_folder(session)?.is_some() {
+        return Err(bad(
+            "La terminal SSH todavía no admite la carpeta vinculada. Usá el editor SSH del chat.",
+        ));
+    }
     let password = test_password(Some(Json(TestInput { password })))?;
     let id = app
         .db
         .chat_server_id(session)?
         .ok_or_else(|| bad("Seleccioná un chat vinculado a un VPS."))?;
+    if id != server_id {
+        return Err(conflict(
+            "La conexión SSH cambió. Revisá y confirmá el destino.",
+        ));
+    }
     let (target, relay, _operation) = start_operation(app, &id, password.is_some())?;
     let reviewed = patches::ChatPatchTarget::new(&target, relay.as_ref());
     if reviewed.revision != revision {
@@ -752,6 +770,10 @@ pub async fn terminal_command(
     let mut command = portable_pty::CommandBuilder::new(ssh_program("ssh"));
     command.cwd(config.path());
     command.args(["-F", "ssh_config", "-tt", "-e", "none"]);
+    // Only the target client runs this post-authentication hook. The fixed command writes
+    // into its private working directory, not into the PTY. SSH escapes remain disabled.
+    command.args(["-o", "PermitLocalCommand=yes", "-o"]);
+    command.arg(format!("LocalCommand=echo ready > {TERMINAL_READY_FILE}"));
     if let Some(secret) = password {
         let askpass = PasswordPrompt::new()
             .await

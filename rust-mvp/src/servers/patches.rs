@@ -104,10 +104,17 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
+#[derive(Serialize)]
+struct ChatServerTarget {
+    server_id: String,
+    #[serde(flatten)]
+    target: ChatPatchTarget,
+}
+
 async fn chat_target(
     State(app): State<Arc<App>>,
     Path(session): Path<String>,
-) -> Api<Json<Option<ChatPatchTarget>>> {
+) -> Api<Json<Option<ChatServerTarget>>> {
     if !app.db.exists(&session)? {
         return Err(missing());
     }
@@ -119,7 +126,10 @@ async fn chat_target(
         Some(id) => Some(app.db.server(id)?.ok_or_else(missing)?.target),
         None => None,
     };
-    Ok(Json(Some(ChatPatchTarget::new(&target, relay.as_ref()))))
+    Ok(Json(Some(ChatServerTarget {
+        server_id: id,
+        target: ChatPatchTarget::new(&target, relay.as_ref()),
+    })))
 }
 
 #[derive(Deserialize)]

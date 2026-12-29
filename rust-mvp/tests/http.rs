@@ -7,6 +7,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "fixtures/improvement_delivery.rs"]
+mod improvement_delivery;
+
 struct Daemon {
     child: Child,
     base: String,
@@ -28,11 +31,25 @@ impl Daemon {
     }
 
     fn start_options(data: &Path, profile: Option<&Path>, demo: bool, web_setup: bool) -> Self {
+        Self::start_with_provider(
+            data,
+            profile,
+            (!demo).then_some("http://127.0.0.1:1"),
+            web_setup,
+        )
+    }
+
+    fn start_with_provider(
+        data: &Path,
+        profile: Option<&Path>,
+        provider: Option<&str>,
+        web_setup: bool,
+    ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"));
-        if demo {
-            command.arg("--demo");
+        if let Some(url) = provider {
+            command.args(["--opencode-url", url]);
         } else {
-            command.args(["--opencode-url", "http://127.0.0.1:1"]);
+            command.arg("--demo");
         }
         if let Some(profile) = profile {
             command.arg("--profile").arg(profile);
@@ -40,6 +57,10 @@ impl Daemon {
         if web_setup {
             command.arg("--web-setup");
         }
+        Self::start_command(data, command)
+    }
+
+    fn start_command(data: &Path, mut command: Command) -> Self {
         let mut child = command
             .args(["--no-browser", "--port", "0", "--data"])
             .arg(data)
@@ -798,6 +819,425 @@ async fn session_summary_preserves_origin_and_stays_in_its_selected_project() {
 }
 
 #[tokio::test]
+async fn chat_folders_migrate_legacy_sessions_without_backfill() {
+    let temp = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(temp.path());
+    let title = temp.path().to_str().unwrap();
+    let legacy = daemon.post("/api/sessions", json!({"title":title})).await;
+    drop(daemon);
+    // Recreate the pre-feature schema in the disposable database.
+    rusqlite::Connection::open(temp.path().join("chat.sqlite"))
+        .unwrap()
+        .execute("DROP TABLE chat_folders", [])
+        .unwrap();
+    let daemon = Daemon::start(temp.path());
+    let bound = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":title,"directory":temp.path()}),
+        )
+        .await;
+    assert!(bound.get("directory").is_some());
+    let listed: Vec<Value> = daemon.get("/api/sessions").await.json().await.unwrap();
+    assert_eq!(listed.len(), 2);
+    let original = listed
+        .iter()
+        .find(|chat| chat["id"] == legacy["id"])
+        .unwrap();
+    assert!(original.get("directory").is_none());
+}
+
+#[tokio::test]
+async fn chat_project_context_and_model_are_scoped_after_reopening() {
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+
+    let (capture, mut captured) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let provider = Router::new()
+        .route(
+            "/provider",
+            get(|| async {
+                let model = |id| json!({
+                    "id":id,"capabilities":{"input":{"text":true},"output":{"text":true}}
+                });
+                Json(json!({"connected":["openai","other"],"all":[
+                    {"id":"openai","models":{"test-model":model("test-model"),"chat-model":model("chat-model")}},
+                    {"id":"other","models":{"other-model":model("other-model")}}
+                ]}))
+            }),
+        )
+        .route(
+            "/session",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({"id":"mock-session","permission":body["permission"]}))
+            }),
+        )
+        .route(
+            "/session/{id}",
+            axum::routing::delete(|| async { Json(true) }),
+        )
+        .route(
+            "/session/{id}/message",
+            post(move |Json(body): Json<Value>| async move {
+                capture.send(body).unwrap();
+                Json(json!({"parts":[{"type":"text","text":"Provider reply"}]}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let stub = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().join("work folder");
+    std::fs::create_dir(&workspace).unwrap();
+    let workspace = workspace.canonicalize().unwrap();
+    let daemon = Daemon::start_with_provider(directory.path(), None, Some(&url), false);
+    daemon
+        .post("/api/model", json!({"model":"test-model"}))
+        .await;
+
+    let plan = json!({"title":"Same project name","objective":"Verify identity","tasks":[
+        {"key":"check","role":"researcher","instruction":"Check project context."}
+    ]});
+    let a = daemon.post("/api/projects", plan.clone()).await["id"].clone();
+    let b = daemon.post("/api/projects", plan.clone()).await["id"].clone();
+    let empty = daemon.post("/api/projects", plan).await["id"].clone();
+    let chat_path = |chat: &Value| format!("/api/sessions/{}", chat["id"].as_str().unwrap());
+    let a_old = daemon
+        .post("/api/sessions", json!({"title":"Old summary source"}))
+        .await;
+    let legacy = daemon
+        .post("/api/sessions", json!({"title":"Legacy summary source"}))
+        .await;
+    let b_source = daemon
+        .post("/api/sessions", json!({"title":"B source","project_id":b}))
+        .await;
+    let legacy_summary = format!("{}/summary", chat_path(&legacy));
+    let b_summary = format!("{}/summary", chat_path(&b_source));
+    let a_content = "Decision: A uses SQLite.\nNext: A tests storage.";
+    let b_content = "Decision: B keeps CSV.\nNext: B imports data.";
+    daemon
+        .post(
+            &format!("{}/summary", chat_path(&a_old)),
+            json!({"project":a,"title":"Obsolete A","content":"Old note"}),
+        )
+        .await;
+    daemon
+        .post(
+            &legacy_summary,
+            json!({"project":a,"title":"Current A","content":a_content}),
+        )
+        .await;
+    daemon
+        .post(
+            &b_summary,
+            json!({"project":b,"title":"Current B","content":b_content}),
+        )
+        .await;
+
+    let misplaced = json!({"project":a,"title":"Wrong project","content":b_content});
+    for path in [b_summary.clone(), format!("{b_summary}/preview")] {
+        assert_eq!(
+            daemon.request(&path, misplaced.clone()).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let invalid = daemon
+        .request(
+            "/api/sessions",
+            json!({"title":"Not created","project_id":"Same project name"}),
+        )
+        .await;
+    assert_eq!(invalid.status(), StatusCode::NOT_FOUND);
+
+    let a_first = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":"A first","project_id":a,"directory":workspace}),
+        )
+        .await;
+    let a_repeat = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":"A again","project_id":a,"directory":workspace.join(".")}),
+        )
+        .await;
+    let b_first = daemon
+        .post(
+            "/api/sessions",
+            json!({"title":"B first","project_id":b,"directory":workspace}),
+        )
+        .await;
+    let empty_chat = daemon
+        .post("/api/sessions", json!({"title":"Empty","project_id":empty}))
+        .await;
+    let a_first_path = chat_path(&a_first);
+    let model_path = format!("{a_first_path}/model");
+    assert_eq!(
+        daemon
+            .client
+            .post(format!("{}{model_path}", daemon.base))
+            .json(&json!({"model":"chat-model"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        daemon
+            .request(&model_path, json!({"model":"other-model"}))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        daemon
+            .post(&model_path, json!({"model":"chat-model"}))
+            .await,
+        json!({"selected":"chat-model"})
+    );
+    assert_eq!(
+        daemon
+            .get("/api/settings")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()["selected"],
+        "test-model"
+    );
+    assert_eq!(a_first["project_id"], a);
+    assert_ne!(a_first["id"], a_repeat["id"]);
+    assert!(legacy.get("directory").is_none());
+    assert!(legacy.get("project_id").is_none());
+    assert_eq!(
+        daemon
+            .client
+            .get(format!("{}{a_first_path}/context", daemon.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let current = |context: &Value, project: &Value, title: &str, content: &str| {
+        assert_eq!(context["project_id"], *project);
+        assert_eq!(context["summary"]["title"], title);
+        assert_eq!(context["summary"]["content"], content);
+    };
+    for (chat, project, title, content, prompt) in [
+        (&a_first, &a, "Current A", a_content, "What comes next?"),
+        (
+            &a_repeat,
+            &a,
+            "Current A",
+            a_content,
+            "Another chat's prompt",
+        ),
+        (&b_first, &b, "Current B", b_content, "What comes next?"),
+        (&empty_chat, &empty, "", "", "What comes next?"),
+        (&legacy, &Value::Null, "", "", "What comes next?"),
+    ] {
+        let model = if chat == &a_first {
+            "chat-model"
+        } else {
+            "test-model"
+        };
+        let chat = chat_path(chat);
+        let context: Value = daemon
+            .get(&format!("{chat}/context"))
+            .await
+            .json()
+            .await
+            .unwrap();
+        let run = daemon
+            .post(&format!("{chat}/runs"), json!({"prompt":prompt}))
+            .await;
+        let payload = tokio::time::timeout(Duration::from_secs(5), captured.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            payload["model"],
+            json!({"providerID":"openai","modelID":model})
+        );
+        let messages: Value =
+            serde_json::from_str(payload["parts"][0]["text"].as_str().unwrap()).unwrap();
+        if !content.is_empty() {
+            current(&context, project, title, content);
+            assert_eq!(run["project_context"], context);
+            assert_eq!(
+                messages,
+                json!([{"project_context":context},{"role":"user","content":prompt}])
+            );
+            let system = payload["system"].as_str().unwrap();
+            assert!(system.contains("project_context"));
+            assert!(!system.contains(content));
+        } else {
+            assert_eq!(messages, json!([{"role":"user","content":prompt}]));
+            if project.is_null() {
+                assert!(context.is_null());
+                assert!(run.get("project_context").is_none());
+            } else {
+                assert_eq!(
+                    context,
+                    json!({"project_id":project,"project_title":"Same project name","summary":null})
+                );
+                assert_eq!(run["project_context"], context);
+            }
+        }
+        let run_id = run["run"].as_str().unwrap();
+        assert!(
+            daemon
+                .get(&format!("/api/runs/{run_id}/events"))
+                .await
+                .text()
+                .await
+                .unwrap()
+                .contains("Provider reply")
+        );
+    }
+    assert_eq!(
+        daemon
+            .get(&format!("{a_first_path}/summary"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        Value::Null
+    );
+    assert!(
+        !daemon
+            .get("/api/sessions")
+            .await
+            .json::<Vec<Value>>()
+            .await
+            .unwrap()
+            .iter()
+            .any(|chat| chat["title"] == "Not created")
+    );
+    drop(daemon);
+
+    let reopened = Daemon::start_with_provider(directory.path(), None, Some(&url), false);
+    assert_eq!(
+        reopened
+            .get(&model_path)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!({"selected":"chat-model"})
+    );
+    let other_path = chat_path(&a_repeat);
+    assert_eq!(
+        reopened
+            .get(&format!("{other_path}/model"))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        json!({"selected":null})
+    );
+    let sessions: Vec<Value> = reopened.get("/api/sessions").await.json().await.unwrap();
+    for chat in [&a_first, &a_repeat, &b_first] {
+        let listed = sessions
+            .iter()
+            .find(|item| item["id"] == chat["id"])
+            .unwrap();
+        assert_eq!(listed["directory"], json!(workspace));
+    }
+    for (chat, prompt) in [
+        (&a_first, "What comes next?"),
+        (&a_repeat, "Another chat's prompt"),
+    ] {
+        let history: Vec<Value> = reopened
+            .get(&format!("{}/runs", chat_path(chat)))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["prompt"], prompt);
+    }
+    assert_eq!(
+        sessions
+            .iter()
+            .find(|chat| chat["id"] == a_first["id"])
+            .unwrap()["project_id"],
+        a
+    );
+    let revised_content = "Decision: A still uses SQLite.\nNext: A tests recovery.";
+    reopened
+        .post(
+            &format!("{a_first_path}/summary"),
+            json!({"project":a,"title":"Revised A","content":revised_content}),
+        )
+        .await;
+    let context: Value = reopened
+        .get(&format!("{a_first_path}/context"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    current(&context, &a, "Revised A", revised_content);
+    let run = reopened
+        .post(
+            &format!("{a_first_path}/runs"),
+            json!({"prompt":"Any updates?"}),
+        )
+        .await;
+    let payload = tokio::time::timeout(Duration::from_secs(5), captured.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        payload["model"],
+        json!({"providerID":"openai","modelID":"chat-model"})
+    );
+    let messages: Value =
+        serde_json::from_str(payload["parts"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(run["project_context"], context);
+    assert_eq!(
+        messages,
+        json!([
+            {"project_context":context},
+            {"role":"user","content":"What comes next?"},
+            {"role":"assistant","content":"Provider reply"},
+            {"role":"user","content":"Any updates?"}
+        ])
+    );
+    stub.abort();
+}
+
+#[tokio::test]
+async fn demo_rejects_model_and_account_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(directory.path());
+    let chat = daemon
+        .post("/api/sessions", json!({"title":"Demo chat"}))
+        .await;
+    let id = chat["id"].as_str().unwrap();
+    assert_eq!(
+        daemon
+            .request(
+                &format!("/api/sessions/{id}/model"),
+                json!({"model":"demo"})
+            )
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        daemon
+            .request("/api/codex/device", json!({}))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn memory_is_redacted_indexed_and_scoped_and_profiles_remain_versioned() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(directory.path());
@@ -1255,12 +1695,327 @@ async fn clone_requires_a_linked_chat_and_an_approved_git_target() {
     assert!(!history.to_string().contains("unused-demo-secret"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn chat_folders_keep_exact_ssh_ids_and_only_open_the_reviewed_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let marker = fixture.path().join("ssh-called");
+    let remote = fixture
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("project 'with spaces'");
+    std::fs::create_dir(&remote).unwrap();
+    std::fs::write(remote.join("from-editor.txt"), "fixture\n").unwrap();
+    let stub = fixture.path().join("ssh");
+    std::fs::write(
+        &stub,
+        r#"#!/bin/sh
+test "$#" -eq 5 && test "$1" = -F && test "$2" = ssh_config &&
+test "$3" = -T && test "$4" = orq-target && test "$5" = "/usr/bin/python3 -I -" || exit 2
+grep -q '^  StrictHostKeyChecking yes$' ssh_config || exit 2
+grep -q '^  HostName a.example.test$' ssh_config || exit 2
+touch "$ORQ_SSH_FIXTURE_MARKER"
+exec python3 -I -
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(fixture.path().to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let daemon_data = fixture.path().join("data");
+    let start = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"));
+        command
+            .args(["--opencode-url", "http://127.0.0.1:1"])
+            .env("ORQ_SSH_FIXTURE_MARKER", &marker)
+            .env("PATH", &path);
+        Daemon::start_command(&daemon_data, command)
+    };
+    let daemon = start();
+    let mut config = json!({
+        "name":"Same host name","host":"a.example.test","username":"fixture","port":22,
+        "host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestFixtureOnly000000000000000000000000"
+    });
+    let a = daemon.post("/api/servers", config.clone()).await["id"].clone();
+    config["host"] = json!("b.example.test");
+    let b = daemon.post("/api/servers", config).await["id"].clone();
+    for invalid in [
+        "relative",
+        "/srv/../elsewhere",
+        "/srv/.git",
+        "/srv/control\n",
+        "/",
+    ] {
+        assert_eq!(
+            daemon
+                .request(
+                    "/api/sessions",
+                    json!({"title":"Invalid","server_id":a,"directory":invalid})
+                )
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        daemon
+            .request(
+                "/api/sessions",
+                json!({
+                    "title":"Unknown","server_id":"Same host name","directory":remote
+                })
+            )
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let one = daemon.post("/api/sessions", json!({
+        "title":"Same chat title","server_id":a,"directory":format!("{}///", remote.display())
+    })).await;
+    let two = daemon
+        .post(
+            "/api/sessions",
+            json!({
+                "title":"Same chat title","server_id":b,"directory":remote
+            }),
+        )
+        .await;
+    assert_eq!(one["directory"], two["directory"]);
+    assert_eq!(one["directory"], json!(remote));
+    assert!(!marker.exists());
+    drop(daemon);
+
+    let daemon = start();
+    let listed: Vec<Value> = daemon.get("/api/sessions").await.json().await.unwrap();
+    for (chat, server) in [(&one, &a), (&two, &b)] {
+        let entry = listed
+            .iter()
+            .find(|entry| entry["id"] == chat["id"])
+            .unwrap();
+        assert_eq!(entry["server_id"], *server);
+        assert_eq!(entry["directory"], json!(remote));
+    }
+    let session = one["id"].as_str().unwrap();
+    let chat = format!("/api/sessions/{session}");
+    let target: Value = daemon
+        .get(&format!("{chat}/server"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(target["server_id"], a);
+    let editor = format!("{chat}/workspace");
+    let mut request = json!({
+        "revision":target["revision"],"directory":"/other","path":"","operation":{"kind":"list"}
+    });
+    assert_eq!(
+        daemon.request(&editor, request.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        daemon.request("/api/terminals", json!({
+            "target":{"kind":"ssh","session":session,"server_id":a,"revision":target["revision"]},
+            "size":{"rows":24,"cols":90}
+        })).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(!marker.exists());
+    request["directory"] = json!(remote);
+    let entries = daemon.post(&editor, request.clone()).await;
+    assert_eq!(entries["entries"][0]["name"], "from-editor.txt");
+    assert!(marker.exists());
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::remove_dir_all(&remote).unwrap();
+    let result = daemon.request(&editor, request.clone()).await;
+    assert_eq!(result.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        result
+            .text()
+            .await
+            .unwrap()
+            .contains("No se encontró la carpeta")
+    );
+    std::fs::remove_file(&marker).unwrap();
+    let response = daemon
+        .client
+        .delete(format!(
+            "{}/api/servers/{}",
+            daemon.base,
+            a.as_str().unwrap()
+        ))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        daemon.request(&editor, request).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert!(!marker.exists());
+    let listed: Vec<Value> = daemon.get("/api/sessions").await.json().await.unwrap();
+    let removed = listed
+        .iter()
+        .find(|entry| entry["id"] == one["id"])
+        .unwrap();
+    assert_eq!(removed["server_id"], a);
+    assert_eq!(removed["directory"], json!(remote));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ssh_status_tracks_confirmed_terminals_by_exact_server_id() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const STATUS: &str = "/api/terminals/ssh-status";
+    let directory = tempfile::tempdir().unwrap();
+    let executable = directory.path().join("ssh");
+    // Stay pending until prompted to run the real command-line readiness hook.
+    std::fs::write(
+        &executable,
+        r#"#!/bin/sh
+grep -q '^  StrictHostKeyChecking yes$' ssh_config || exit 1
+for arg; do
+  case "$arg" in LocalCommand=*) hook=${arg#LocalCommand=};; esac
+done
+test -n "$hook" || exit 1
+while IFS= read -r event; do
+  case "$event" in
+    connect) /bin/sh -c "$hook" || exit 1;;
+    disconnect) exit 0;;
+    reject) exit 255;;
+  esac
+done
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let old_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(directory.path().to_owned()).chain(std::env::split_paths(&old_path)),
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"));
+    command
+        .args(["--opencode-url", "http://127.0.0.1:1"])
+        .env("PATH", path);
+    let daemon = Daemon::start_command(&directory.path().join("daemon"), command);
+    assert_eq!(
+        daemon
+            .client
+            .get(format!("{}{STATUS}", daemon.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let config = json!({
+        "name":"Identical server","host":"unused.example.test","username":"fixture","port":22,
+        "host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestFixtureOnly000000000000000000000000"
+    });
+    let server_a = daemon.post("/api/servers", config.clone()).await;
+    let server_b = daemon.post("/api/servers", config).await;
+    let a = server_a["id"].as_str().unwrap();
+    let b = server_b["id"].as_str().unwrap();
+    let session = daemon
+        .post("/api/sessions", json!({"title":"Terminal","server_id":a}))
+        .await;
+    let session = session["id"].as_str().unwrap();
+    let reviewed: Value = daemon
+        .get(&format!("/api/sessions/{session}/server"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reviewed["server_id"], a);
+    let terminal_target = |id| {
+        json!({
+            "target":{"kind":"ssh","session":session,"server_id":id,"revision":reviewed["revision"]},
+            "size":{"rows":24,"cols":90}
+        })
+    };
+    assert_eq!(
+        daemon
+            .request("/api/terminals", terminal_target(b))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+
+    async fn expect_status(daemon: &Daemon, expected: Value) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let status: Value = daemon.get(STATUS).await.json().await.unwrap();
+            if status == expected {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{status} != {expected}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    let start = || daemon.post("/api/terminals", terminal_target(a));
+    let input = |id: String, text: &str| {
+        let path = format!("/api/terminals/{id}/input");
+        let body = json!({"data":text});
+        let daemon = &daemon;
+        async move { daemon.post(&path, body).await }
+    };
+    expect_status(&daemon, json!({})).await;
+    let rejected = start().await;
+    expect_status(&daemon, json!({(a):"pending"})).await;
+    input(rejected["id"].as_str().unwrap().to_owned(), "reject\n").await;
+    expect_status(&daemon, json!({})).await;
+    let first = start().await;
+    expect_status(&daemon, json!({(a):"pending"})).await;
+    let first = first["id"].as_str().unwrap();
+    input(first.to_owned(), "connect\n").await;
+    expect_status(&daemon, json!({(a):"active"})).await;
+    let second = start().await;
+    let second = second["id"].as_str().unwrap();
+    expect_status(&daemon, json!({(a):"active"})).await;
+    input(first.to_owned(), "disconnect\n").await;
+    expect_status(&daemon, json!({(a):"pending"})).await;
+    input(second.to_owned(), "connect\n").await;
+    expect_status(&daemon, json!({(a):"active"})).await;
+    daemon
+        .client
+        .delete(format!("{}/api/terminals/{second}", daemon.base))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    expect_status(&daemon, json!({})).await;
+}
+
 #[tokio::test]
 async fn human_terminal_and_local_git_use_the_selected_directory() {
+    exercise_local_terminal(false).await;
+}
+
+#[tokio::test]
+async fn chat_folders_use_the_bound_local_editor_and_terminal() {
+    exercise_local_terminal(true).await;
+}
+
+async fn exercise_local_terminal(bound: bool) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let directory = tempfile::tempdir().unwrap();
-    let repo = directory.path().join("project with spaces");
+    let repo = directory.path().join("project with spaces & symbols");
     std::fs::create_dir(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
     assert!(
         Command::new("git")
             .args(["init", "--quiet"])
@@ -1271,22 +2026,94 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
     );
     std::fs::write(repo.join("workbench.txt"), "fixture\n").unwrap();
     let daemon = Daemon::start_mode(&directory.path().join("daemon"), None, false);
-    let find = daemon
-        .post(
-            "/api/workbench/git",
-            json!({"directory":repo,"view":"status"}),
-        )
-        .await;
+    let mut git = json!({"directory":repo,"view":"status"});
+    let mut target = json!({"kind":"local","directory":repo});
+    if bound {
+        for invalid in [
+            json!("relative"),
+            json!(repo.join("workbench.txt")),
+            json!(repo.join(".git")),
+            json!(repo.join("missing")),
+            json!(format!("{}\n", repo.display())),
+        ] {
+            assert_eq!(
+                daemon
+                    .request(
+                        "/api/sessions",
+                        json!({"title":"Invalid","directory":invalid})
+                    )
+                    .await
+                    .status(),
+                StatusCode::BAD_REQUEST,
+            );
+        }
+        let chat = daemon
+            .post(
+                "/api/sessions",
+                json!({"title":"Bound tools","directory":repo}),
+            )
+            .await;
+        let id = &chat["id"];
+        target = json!({"kind":"chat_local","session":id});
+        git["session"] = id.clone();
+        let listing = daemon
+            .post(
+                "/api/workbench/files",
+                json!({"session":id,"directory":repo,"path":""}),
+            )
+            .await;
+        assert_eq!(listing["entries"][0]["name"], "workbench.txt");
+        let opened = daemon
+            .post(
+                "/api/workbench/file",
+                json!({"session":id,"directory":repo,"path":"workbench.txt"}),
+            )
+            .await;
+        assert_eq!(opened["text"], "fixture\n");
+        let saved = daemon
+            .client
+            .put(format!("{}/api/workbench/file", daemon.base))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "session":id,"directory":repo,"path":"workbench.txt",
+                "revision":opened["revision"],"text":"saved\n"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(repo.join("workbench.txt")).unwrap(),
+            "saved\n"
+        );
+        assert_eq!(
+            daemon
+                .request(
+                    "/api/workbench/files",
+                    json!({
+                        "session":id,"directory":directory.path(),"path":""
+                    })
+                )
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+    }
+    let find = daemon.post("/api/workbench/git", git).await;
     assert!(find["text"].as_str().unwrap().contains("?? workbench.txt"));
     let start = daemon
         .post(
             "/api/terminals",
             json!({
-                "target":{"kind":"local","directory":repo}, "size":{"rows":24,"cols":90}
+                "target":target, "size":{"rows":24,"cols":90}
             }),
         )
         .await;
     let path = format!("/api/terminals/{}", start["id"].as_str().unwrap());
+    if bound {
+        let list: Value = daemon.get("/api/terminals").await.json().await.unwrap();
+        assert_eq!(list[0]["session"], target["session"]);
+    }
     assert_eq!(
         daemon
             .client
@@ -1416,6 +2243,35 @@ async fn human_terminal_and_local_git_use_the_selected_directory() {
         .await
         .unwrap();
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    if bound {
+        std::fs::remove_dir_all(&repo).unwrap();
+        let requests = [
+            (
+                "/api/terminals",
+                json!({"target":target,"size":{"rows":24,"cols":90}}),
+            ),
+            (
+                "/api/workbench/files",
+                json!({"session":target["session"],"directory":repo,"path":""}),
+            ),
+        ];
+        for (endpoint, body) in &requests {
+            assert_eq!(
+                daemon.request(endpoint, body.clone()).await.status(),
+                StatusCode::CONFLICT
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(directory.path().join("daemon"), &repo).unwrap();
+            for (endpoint, body) in requests {
+                assert_eq!(
+                    daemon.request(endpoint, body).await.status(),
+                    StatusCode::CONFLICT
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]

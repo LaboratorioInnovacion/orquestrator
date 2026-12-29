@@ -1,5 +1,5 @@
 use super::{
-    editor, git_command, git_output,
+    editor, git_actions, git_command, git_output,
     improvement::{clean_revision, task_directory},
     require_live,
 };
@@ -126,9 +126,11 @@ async fn start(
     }
 
     let id = Uuid::new_v4().to_string();
+    let operation = APPLY.lock().await;
     if !app.db.begin_improvement_proposal(&task_id, &id)? {
         return Err(conflict("Terminá la propuesta abierta de esta tarea."));
     }
+    drop(operation);
 
     let client = client.clone();
     let response = json!({"id":id});
@@ -427,21 +429,32 @@ async fn review(
     // Finish persisting the outcome even if the web client disconnects during Git apply.
     let task = tokio::spawn(async move {
         let _operation = operation;
-        let result = async {
+        let _git = git_actions::MUTATIONS.lock().await;
+        let result: Api<Option<String>> = async {
             let directory = task_directory(&app, &task.directory)?;
             verify_branch(&task).await?;
-            if let Some(base) = app.db.improvement_agent_base(&proposal.id)?
-                && clean_revision(&directory).await? != base
-            {
-                return Err(conflict(
-                    "La copia ya no está en el commit que probó el agente.",
-                ));
-            }
-            editor::blocking(move || apply_changes(&task.directory, proposal.changes)).await
+            let base = if let Some(expected) = app.db.improvement_agent_base(&proposal.id)? {
+                if clean_revision(&directory).await? != expected {
+                    return Err(conflict(
+                        "La copia ya no está en el commit que probó el agente.",
+                    ));
+                }
+                Some(expected)
+            } else {
+                // Manual approval still supports dirty copies; only clean ones qualify for delivery.
+                super::improvement_delivery::capture_application_base(&app, &task)
+                    .await
+                    .ok()
+            };
+            editor::blocking(move || apply_changes(&task.directory, proposal.changes)).await?;
+            Ok(base)
         }
         .await;
-        app.db
-            .finish_improvement_application(&proposal.id, result.as_ref().err().map(|err| err.1))?;
+        app.db.finish_improvement_application(
+            &proposal.id,
+            result.as_ref().err().map(|err| err.1),
+            result.as_ref().ok().and_then(|base| base.as_deref()),
+        )?;
         result
     });
     task.await

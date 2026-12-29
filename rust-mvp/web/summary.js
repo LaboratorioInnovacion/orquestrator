@@ -11,6 +11,7 @@ export function setupSummary(api) {
   const save = $('summary-save');
   const remove = $('summary-remove');
   let session;
+  let boundProject;
   let generation = 0;
   let revision = 0;
   let approvedPreview = -1;
@@ -29,16 +30,18 @@ export function setupSummary(api) {
   }
 
   function display(item) {
-    project.value = item?.project ?? '';
+    project.value = boundProject ?? item?.project ?? '';
     title.value = item?.title ?? '';
     content.value = item?.content ?? '';
     remove.hidden = !item;
     invalidatePreview();
   }
 
-  function attach(id) {
+  function attach(id, projectId) {
     generation++;
     session = id;
+    boundProject = projectId;
+    project.disabled = Boolean(boundProject);
     loaded = false;
     panel.open = false;
     panel.hidden = !id;

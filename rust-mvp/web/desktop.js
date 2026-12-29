@@ -1,4 +1,4 @@
-import {api} from './app.js';
+import {api, openProviderConnection} from './app.js';
 
 if (document.body.classList.contains('desktop')) {
   startDesktop();
@@ -109,9 +109,13 @@ function startDesktop() {
 
   const entries = [
     ['Nueva sesión', 'Ctrl+N', () => { $('show-chat').click(); $('new-chat').click(); }],
-    ['Abrir sesiones', 'Ctrl+O', () => { $('show-chat').click(); $('sessions').querySelector('button')?.focus(); }],
-    ['Panel de Codex', 'Ctrl+M', () => { $('show-chat').click(); $('composer-model').click(); }],
-    ['Vincular o cambiar cuenta de Codex', '', () => { $('show-chat').click(); $('codex').open = true; $('link').click(); }],
+    ['Abrir sesiones', 'Ctrl+O', () => {
+      $('show-chat').click();
+      if ($('chat-sidebar').hidden) $('chat-sidebar-toggle').click();
+      $('chat-sidebar').querySelector('.chat-entry:not([hidden]) button')?.focus();
+    }],
+    ['/models · Modelo de esta conversación', 'Ctrl+M', () => { $('show-chat').click(); $('composer-model').click(); }],
+    ['/connect · Proveedor y conexión', '', () => openProviderConnection()],
     ['Proyectos', '', () => $('show-projects').click()],
     ['Servidores SSH', '', () => $('show-servers').click()],
     ['Cancelar ejecución', 'Esc', () => { if (!$('cancel').hidden) $('cancel').click(); }],

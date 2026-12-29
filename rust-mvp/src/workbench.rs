@@ -2,6 +2,7 @@ pub(crate) mod editor;
 mod git_actions;
 mod improvement;
 mod improvement_agent;
+mod improvement_delivery;
 mod improvement_profiles;
 mod improvement_proposals;
 mod improvement_selection;
@@ -22,10 +23,13 @@ use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -42,6 +46,19 @@ const MAX_TERMINALS: usize = 4;
 #[derive(Default)]
 pub struct Terminals(Mutex<HashMap<String, Arc<Terminal>>>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SshStatus {
+    Pending,
+    Active,
+}
+
+struct SshSession {
+    server_id: String,
+    config: tempfile::TempDir,
+    exited: AtomicBool,
+}
+
 #[derive(Default)]
 struct Output {
     next: u64,
@@ -55,10 +72,28 @@ struct Terminal {
     changed: Notify,
     commands: mpsc::Sender<Control>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    _config: Option<tempfile::TempDir>,
+    ssh: Option<SshSession>,
+    session: Option<String>,
 }
 
 impl Terminal {
+    fn ssh_status(&self) -> Option<(&str, SshStatus)> {
+        let ssh = self.ssh.as_ref()?;
+        let output = self.output.lock().unwrap();
+        if output.closed || ssh.exited.load(Ordering::Acquire) {
+            return None;
+        }
+        let ready = ssh.config.path().join(crate::servers::TERMINAL_READY_FILE);
+        Some((
+            &ssh.server_id,
+            if ready.is_file() {
+                SshStatus::Active
+            } else {
+                SshStatus::Pending
+            },
+        ))
+    }
+
     fn close(&self) {
         let mut output = self.output.lock().unwrap();
         if !output.closed {
@@ -71,6 +106,19 @@ impl Terminal {
 }
 
 impl Terminals {
+    fn ssh_status(&self) -> BTreeMap<String, SshStatus> {
+        let terminals = self.0.lock().unwrap();
+        let mut statuses = BTreeMap::new();
+        for (id, status) in terminals
+            .values()
+            .filter_map(|terminal| terminal.ssh_status())
+        {
+            let saved = statuses.entry(id.to_owned()).or_insert(status);
+            *saved = (*saved).max(status);
+        }
+        statuses
+    }
+
     pub fn close_all(&self) {
         let mut terminals = self.0.lock().unwrap();
         for (_, terminal) in terminals.drain() {
@@ -91,8 +139,12 @@ enum Target {
     Local {
         directory: Option<String>,
     },
+    ChatLocal {
+        session: String,
+    },
     Ssh {
         session: String,
+        server_id: String,
         revision: String,
         password: Option<String>,
     },
@@ -131,6 +183,8 @@ struct Descriptor {
     id: String,
     label: String,
     closed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -157,12 +211,14 @@ struct Input {
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/terminals", get(list).post(start))
+        .route("/terminals/ssh-status", get(ssh_status))
         .route("/terminals/{id}", get(poll).delete(close))
         .route("/terminals/{id}/input", post(write))
         .route("/terminals/{id}/resize", post(resize))
         .route("/workbench/git", post(git))
         .merge(git_actions::routes())
         .merge(improvement::routes())
+        .merge(improvement_delivery::routes())
         .merge(improvement_proposals::routes())
         .layer(DefaultBodyLimit::max(16384))
         .merge(editor::routes())
@@ -183,6 +239,120 @@ fn local_directory(input: Option<&str>) -> Api<PathBuf> {
         return Err(bad("No se encontró esa carpeta local."));
     }
     Ok(path)
+}
+
+pub(crate) fn remote_folder(input: &str) -> Api<String> {
+    if !input.starts_with('/') || input.len() > 4096 {
+        return Err(bad("Usá una ruta absoluta del VPS."));
+    }
+    let parts: Vec<_> = input.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|part| part.len() > 255 || !editor::safe_component(part))
+    {
+        return Err(bad(
+            "Elegí una carpeta válida del VPS fuera de las rutas reservadas.",
+        ));
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+
+fn canonical_folder(path: &str) -> Api<String> {
+    let valid = |path: &str| {
+        path.len() <= 4096 && !path.chars().any(char::is_control) && path.trim() == path
+    };
+    if path.is_empty() || !valid(path) {
+        return Err(bad("Elegí una ruta absoluta válida para la carpeta local."));
+    }
+    editor::resolve(path, "")?
+        .into_os_string()
+        .into_string()
+        .ok()
+        .filter(|path| valid(path))
+        .ok_or_else(|| bad("La ruta local resuelta no es compatible."))
+}
+
+pub(crate) async fn canonical_chat_folder(path: String) -> Api<String> {
+    editor::blocking(move || canonical_folder(&path)).await
+}
+
+fn ensure_same_folder(path: &str) -> Api<()> {
+    if canonical_folder(path).is_ok_and(|resolved| resolved == path) {
+        Ok(())
+    } else {
+        Err(conflict(
+            "La carpeta vinculada ya no existe, no es accesible o cambió de ubicación.",
+        ))
+    }
+}
+
+pub(crate) async fn local_chat_folder(app: &App, session: &str) -> Api<String> {
+    let folder = app
+        .db
+        .chat_folder(session)?
+        .ok_or_else(|| bad("El chat no tiene una carpeta local vinculada."))?;
+    if folder.server_id.is_some() {
+        return Err(bad("La carpeta vinculada pertenece a un servidor SSH."));
+    }
+    editor::blocking(move || {
+        ensure_same_folder(&folder.directory)?;
+        Ok(folder.directory)
+    })
+    .await
+}
+
+pub(crate) async fn editor_directory(
+    app: &App,
+    session: Option<&str>,
+    directory: String,
+) -> Api<String> {
+    if let Some(session) = session {
+        let root = local_chat_folder(app, session).await?;
+        if root != directory {
+            return Err(conflict(
+                "La ruta solicitada no coincide con la carpeta vinculada.",
+            ));
+        }
+    }
+    Ok(directory)
+}
+
+const CHAT_SHELL_FLAG: &str = "--internal-chat-shell";
+
+pub(crate) fn maybe_run_chat_shell() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new(CHAT_SHELL_FLAG)) {
+        return;
+    }
+    let mut run = || -> std::io::Result<i32> {
+        let Some(path) = args.next().and_then(|path| path.into_string().ok()) else {
+            return Err(std::io::Error::other("Falta la carpeta vinculada."));
+        };
+        let check = || std::io::Error::other("No se pudo abrir la carpeta vinculada.");
+        ensure_same_folder(&path).map_err(|_| check())?;
+        std::env::set_current_dir(&path)?;
+        if std::env::current_dir()?.canonicalize()? != PathBuf::from(&path) {
+            return Err(check());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let shell = args.next().unwrap_or_else(|| "/bin/sh".into());
+            Err(std::process::Command::new(shell).arg("-i").exec())
+        }
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("powershell.exe")
+                .arg("-NoLogo")
+                .status()?;
+            Ok(status.code().unwrap_or(1))
+        }
+    };
+    std::process::exit(run().unwrap_or_else(|error| {
+        eprintln!("No se inició la terminal de la carpeta vinculada: {error}");
+        1
+    }));
 }
 
 fn require_live(app: &App) -> Api<()> {
@@ -208,16 +378,21 @@ async fn list(State(app): State<Arc<App>>) -> Json<Vec<Descriptor>> {
             id: id.clone(),
             label: terminal.label.clone(),
             closed: terminal.output.lock().unwrap().closed,
+            session: terminal.session.clone(),
         })
         .collect();
     results.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
     Json(results)
 }
 
+async fn ssh_status(State(app): State<Arc<App>>) -> Json<BTreeMap<String, SshStatus>> {
+    Json(app.terminals.ssh_status())
+}
+
 async fn start(State(app): State<Arc<App>>, Json(input): Json<Start>) -> Api<Json<Descriptor>> {
     require_live(&app)?;
     let size = input.size.validate()?;
-    let (mut command, config, label) = match input.target {
+    let (mut command, ssh, label, session) = match input.target {
         Target::Local { directory } => {
             let cwd = local_directory(directory.as_deref())?;
             let mut command = if cfg!(windows) {
@@ -229,16 +404,40 @@ async fn start(State(app): State<Arc<App>>, Json(input): Json<Start>) -> Api<Jso
                 CommandBuilder::new(shell)
             };
             command.cwd(&cwd);
-            (command, None, format!("Local · {}", cwd.display()))
+            (command, None, format!("Local · {}", cwd.display()), None)
+        }
+        Target::ChatLocal { session } => {
+            let cwd = local_chat_folder(&app, &session).await?;
+            // The PTY launcher can fall back to HOME if cwd disappears. The
+            // child instead validates and enters the folder before starting a shell.
+            let executable = std::env::current_exe()
+                .map_err(|_| unavailable("No se pudo iniciar la terminal local."))?;
+            let mut command = CommandBuilder::new(executable);
+            command.arg(CHAT_SHELL_FLAG);
+            command.arg(&cwd);
+            #[cfg(unix)]
+            command.arg(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+            (command, None, format!("Local · {cwd}"), Some(session))
         }
         Target::Ssh {
             session,
+            server_id,
             revision,
             password,
         } => {
             let (command, config, label) =
-                crate::servers::terminal_command(&app, &session, &revision, password).await?;
-            (command, Some(config), label)
+                crate::servers::terminal_command(&app, &session, &server_id, &revision, password)
+                    .await?;
+            (
+                command,
+                Some(SshSession {
+                    server_id,
+                    config,
+                    exited: AtomicBool::new(false),
+                }),
+                label,
+                None,
+            )
         }
     };
     command.env("TERM", "xterm-256color");
@@ -259,7 +458,7 @@ async fn start(State(app): State<Arc<App>>, Json(input): Json<Start>) -> Api<Jso
                 "Cerrá una terminal antes de abrir otra. El límite es cuatro.",
             ));
         }
-        let terminal = launch(command, config, label.clone(), size).map_err(|_| {
+        let terminal = launch(command, ssh, label.clone(), session.clone(), size).map_err(|_| {
             unavailable(
                 "No se pudo iniciar la terminal. Para un VPS, verificá que OpenSSH esté instalado.",
             )
@@ -270,6 +469,7 @@ async fn start(State(app): State<Arc<App>>, Json(input): Json<Start>) -> Api<Jso
             id,
             label,
             closed: false,
+            session,
         })
     })
     .await
@@ -279,14 +479,15 @@ async fn start(State(app): State<Arc<App>>, Json(input): Json<Start>) -> Api<Jso
 
 fn launch(
     command: CommandBuilder,
-    config: Option<tempfile::TempDir>,
+    ssh: Option<SshSession>,
     label: String,
+    session: Option<String>,
     size: PtySize,
 ) -> Result<Arc<Terminal>, Box<dyn std::error::Error>> {
     let pair = native_pty_system().openpty(size)?;
     let mut reader = pair.master.try_clone_reader()?;
     let mut writer = pair.master.take_writer()?;
-    let mut child = pair.slave.spawn_command(command)?;
+    let child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
     let (commands, mut control) = mpsc::channel(64);
     let terminal = Arc::new(Terminal {
@@ -295,8 +496,22 @@ fn launch(
         changed: Notify::new(),
         commands,
         killer: Mutex::new(child.clone_killer()),
-        _config: config,
+        ssh,
+        session,
     });
+    let mut reader_child = Some(child);
+    if terminal.ssh.is_some() {
+        // A proxy or the PTY may still have open handles after the SSH client exits.
+        // Track that exit independently, without discarding unread terminal output.
+        let mut child = reader_child.take().unwrap();
+        let connection = terminal.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            if let Some(ssh) = &connection.ssh {
+                ssh.exited.store(true, Ordering::Release);
+            }
+        });
+    }
     let incoming = terminal.clone();
     std::thread::spawn(move || {
         let mut buffer = [0; 8192];
@@ -314,7 +529,9 @@ fn launch(
             output.bytes.drain(..excess);
             incoming.changed.notify_waiters();
         }
-        let _ = child.wait();
+        if let Some(mut child) = reader_child {
+            let _ = child.wait();
+        }
         incoming.output.lock().unwrap().closed = true;
         incoming.changed.notify_waiters();
         let _ = incoming.commands.try_send(Control::Close);
@@ -442,13 +659,21 @@ struct GitRequest {
     directory: Option<String>,
     view: GitView,
     file: Option<String>,
+    session: Option<String>,
 }
 
 async fn git(State(app): State<Arc<App>>, Json(input): Json<GitRequest>) -> Api<Json<Value>> {
     require_live(&app)?;
-    let path = local_directory(input.directory.as_deref())?;
+    let bound;
+    let directory = if let Some(session) = input.session.as_deref() {
+        bound = editor_directory(&app, Some(session), input.directory.unwrap_or_default()).await?;
+        Some(bound.as_str())
+    } else {
+        input.directory.as_deref()
+    };
+    let path = local_directory(directory)?;
     if let Some(file) = input.file.as_deref() {
-        let resolved = editor::resolve(input.directory.as_deref().unwrap_or_default(), file)?;
+        let resolved = editor::resolve(directory.unwrap_or_default(), file)?;
         if !resolved.is_file() {
             return Err(bad("Elegí un archivo para consultar sus cambios."));
         }
@@ -510,12 +735,21 @@ async fn run_git(process: Command, error_message: &'static str) -> Api<(Vec<u8>,
 }
 
 async fn run_git_with_timeout(
-    mut process: Command,
+    process: Command,
     error_message: &'static str,
     timeout: Duration,
 ) -> Api<(Vec<u8>, bool)> {
+    run_git_with_input(process, error_message, timeout, std::process::Stdio::null()).await
+}
+
+async fn run_git_with_input(
+    mut process: Command,
+    error_message: &'static str,
+    timeout: Duration,
+    input: std::process::Stdio,
+) -> Api<(Vec<u8>, bool)> {
     process
-        .stdin(std::process::Stdio::null())
+        .stdin(input)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);

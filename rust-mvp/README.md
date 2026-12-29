@@ -43,9 +43,13 @@ El terminal gráfico usa xterm.js 6.0.0 y su complemento de ajuste de tamaño 0.
 
 ## Panel de Codex e imágenes
 
-En **Chat**, el panel lateral reúne la conexión de Codex, la selección de modelos, la búsqueda de conversaciones y el botón para iniciar una nueva. Junto al compositor podés abrir el selector del modelo activo. Los modelos marcados **Imágenes** declaran compatibilidad con entrada visual en OpenCode.
+En el chat web o de escritorio, escribe `/` para ver los comandos. Usa las flechas para navegar, Intro para elegir y Escape para cerrar.
 
-Para usar otra cuenta, abrí **Conexión con Codex → Cambiar cuenta de Codex**, generá un código y autorizalo desde el navegador con la otra cuenta. Si OpenAI abre la cuenta anterior, usá una ventana privada. Los chats se conservan. Si cambia el catálogo, elegí un modelo disponible en la nueva cuenta.
+- `/connect` muestra la conexión del motor. En modo Codex, selecciona **Vincular Codex** o **Cambiar cuenta de Codex** y autoriza el código en la página oficial de OpenAI. Abrir el panel no inicia la autorización.
+- `/models` abre el catálogo disponible. Crea o abre una conversación y pulsa **Aplicar a esta conversación** para cambiar el modelo de los mensajes nuevos sin modificar el historial ni el modelo predeterminado. Los modelos marcados **Imágenes** declaran compatibilidad con entrada visual.
+- `/new` abre el formulario de nueva conversación; `/sessions` enfoca la búsqueda de conversaciones.
+
+El modo del proveedor se configura al iniciar el motor: Codex, OpenAI API o demostración local. `/connect` no cambia de modo. La demo no conecta cuentas. OpenAI API utiliza la configuración del servidor y no ofrece vinculación por código. **Cambiar predeterminado**, en Ajustes, afecta a las conversaciones sin un modelo asignado.
 
 
 Pegá una captura con **Ctrl+V** en el compositor, soltala allí o usá **Adjuntar imagen**. Podés ampliarla o quitarla antes de enviar. Se aceptan PNG, JPEG y WebP, hasta cuatro imágenes de 4 MiB cada una y 8 MiB en total. Las imágenes enviadas se guardan en el historial local y se envían al modelo como archivos en ese turno. Las respuestas posteriores conservan el contexto textual y no vuelven a transmitir automáticamente las imágenes anteriores. La demo permite probar la interfaz y el historial sin enviar datos al proveedor.
@@ -55,8 +59,8 @@ Pegá una captura con **Ctrl+V** en el compositor, soltala allí o usá **Adjunt
 Descargá el artefacto **orquestrator-rust-windows-x64** de una ejecución exitosa del workflow **MVP Rust** en la rama `rust-prototype`. Extraé el ZIP completo.
 
 - Doble clic en **Probar-demo.cmd** para usar el panel con un modelo simulado.
-- Doble clic en **orquestrator-desktop.exe** para usar Codex desde el escritorio. Abrí **Conexión con Codex → Vincular Codex**, copiá el código y pulsá **Abrir OpenAI**. Completá la autorización en el navegador y volvé a la app para elegir el modelo y pulsar **Usar modelo**.
-- Doble clic en **orquestrator-rust.exe** para usar Codex. Dejá `opencode.exe` en la misma carpeta. En el navegador, ingresá el **Token del panel** que se imprime en la ventana. En **Conexión con Codex**, pulsá **Vincular Codex**, ingresá el código en la página oficial de OpenAI y elegí el modelo al volver.
+- Abre **orquestrator-desktop.exe** para usar Codex desde el escritorio. En el chat usa `/connect` y selecciona **Vincular Codex**. Completa la autorización en el navegador y regresa a la aplicación para elegir el modelo.
+- Abre **orquestrator-rust.exe** para usar Codex en el navegador. Mantén `opencode.exe` en la misma carpeta e introduce el **Token del panel** que aparece en la ventana. Usa `/connect` para acceder a **Vincular Codex**.
 
 El ZIP incluye OpenCode 1.19.6. Los datos se guardan en `%LOCALAPPDATA%\orquestrator-rust` y la demo usa una subcarpeta. El daemon escucha solo en loopback en el puerto 3300. Podés elegir otro puerto con `--port`. Mantené la ventana abierta mientras usás el chat. Para un cierre ordenado, presioná Ctrl+C.
 

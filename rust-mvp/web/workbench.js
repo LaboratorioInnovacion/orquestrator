@@ -20,23 +20,37 @@ export function setupWorkbench(api) {
   let remoteTarget;
   let remoteVersion = 0;
   let editorScope;
+  let editorSession;
+  let dockedChat;
+  let binding;
+  let localEditorOpen = false;
+  let tool = 'files';
+  let improvementChat;
+  const toolButtons = [...document.querySelectorAll('[data-tool]')];
   const directoryStatus = $('workbench-directory-status');
   const improvements = setupImprovements(api, {
     source: () => directory.value.trim(),
     hasDraft: editor.hasDraft,
     goChat: () => $('show-chat').click(),
     open: (path, showChanges) => {
+      if (binding) return;
       if (!editor.openRoot(path)) return;
       editorScope = undefined;
-      closeRemote.hidden = true;
+      editorSession = undefined;
+      setChat(dockedChat);
       directoryStatus.hidden = true;
       directory.value = path;
       gitActions.reset();
+      selectTool(showChanges ? 'changes' : 'files');
       if (showChanges) void git('diff');
     },
   });
 
   $('workbench-folder-open').onclick = () => {
+    if (binding) {
+      openLocalChatFolder();
+      return;
+    }
     const folder = directory.value.trim();
     if (!folder) {
       directoryStatus.textContent = 'Ingresá la ruta absoluta del proyecto local.';
@@ -46,7 +60,8 @@ export function setupWorkbench(api) {
     }
     if (editor.openRoot(folder)) {
       editorScope = undefined;
-      closeRemote.hidden = true;
+      editorSession = undefined;
+      setChat(dockedChat);
       directoryStatus.hidden = true;
     }
   };
@@ -54,6 +69,7 @@ export function setupWorkbench(api) {
   const worktree = $('workbench-worktree');
   let worktreeVersion = 0;
   worktree.onclick = async () => {
+    if (binding) return;
     const folder = directory.value.trim();
     if (!folder) {
       directoryStatus.textContent = 'Ingresá la carpeta raíz del repositorio local.';
@@ -71,7 +87,8 @@ export function setupWorkbench(api) {
       directoryStatus.textContent = 'Copia creada en ' + created.directory + ' · Rama ' + created.branch;
       if (directory.value.trim() !== folder || !editor.openRoot(created.directory)) return;
       editorScope = undefined;
-      closeRemote.hidden = true;
+      editorSession = undefined;
+      setChat(dockedChat);
       directory.value = created.directory;
       gitActions.reset();
     } catch (error) {
@@ -81,17 +98,22 @@ export function setupWorkbench(api) {
     }
   };
 
-  async function remoteWorkspace(session, showWorkspace, stillCurrent) {
+  async function remoteWorkspace(session, boundPath, serverId, showWorkspace, stillCurrent) {
     const version = ++remoteVersion;
     const target = await api('/sessions/' + session + '/server');
     if (version !== remoteVersion || !stillCurrent()) return;
-    if (!target) throw new Error('El chat ya no está vinculado a un servidor.');
+    if (!target || target.server_id !== serverId) {
+      throw new Error('El servidor SSH de esta conversación no está disponible.');
+    }
     remoteTarget = {session, revision:target.revision, label:target.name + ' · ' + target.username + '@' + target.host};
     remotePassword.value = '';
     remotePassword.disabled = Boolean(target.via);
     $('workspace-ssh-password-label').hidden = remotePassword.disabled;
     $('workspace-ssh-target').textContent = remoteTarget.label + ':' + target.port +
       (target.via ? ' · vía ' + target.via : '');
+    remotePath.setCustomValidity('');
+    remotePath.readOnly = !!boundPath;
+    if (boundPath) remotePath.value = boundPath;
     if (!remoteDialog.open) remoteDialog.showModal();
     remotePath.focus();
     $('workspace-ssh-form').onsubmit = event => {
@@ -99,7 +121,7 @@ export function setupWorkbench(api) {
       if (!remoteTarget || !stillCurrent()) { remoteDialog.close(); return; }
       const {session, revision, label} = remoteTarget;
       const password = remotePassword.value || null;
-      const folder = remotePath.value.trim();
+      const folder = boundPath ?? remotePath.value.trim();
       if (!folder.startsWith('/')) {
         remotePath.setCustomValidity('Ingresá una ruta absoluta del VPS, que empieza con /.');
         remotePath.reportValidity();
@@ -142,7 +164,8 @@ export function setupWorkbench(api) {
       };
       if (!editor.openRoot(folder, transport, label + ' · ' + folder, true)) return;
       editorScope = scope;
-      closeRemote.hidden = false;
+      editorSession = session;
+      syncScope();
       directoryStatus.hidden = true;
       remoteDialog.close();
       showWorkspace();
@@ -152,12 +175,17 @@ export function setupWorkbench(api) {
   remotePath.oninput = () => remotePath.setCustomValidity('');
   directory.addEventListener('input', () => { directoryStatus.hidden = true; });
   $('workspace-ssh-cancel').onclick = () => remoteDialog.close();
-  remoteDialog.addEventListener('close', () => { remoteTarget = undefined; remotePassword.value = ''; });
+  remoteDialog.addEventListener('close', () => {
+    if (remoteDialog.open) return;
+    remoteTarget = undefined;
+    remotePassword.value = '';
+  });
   closeRemote.onclick = () => {
     if (!editor.canLeave()) return;
     editorScope = undefined;
+    editorSession = undefined;
     editor.reset();
-    closeRemote.hidden = true;
+    syncScope();
   };
   const entries = new Map();
   let active;
@@ -185,6 +213,10 @@ export function setupWorkbench(api) {
     $('terminal-close').disabled = !active;
     $('terminal-interrupt').disabled = !active || active.closed;
     $('terminal-tab-key').disabled = !active || active.closed;
+  }
+
+  function terminalInScope(entry) {
+    return (entry.session ?? undefined) === (binding ? dockedChat : undefined);
   }
 
   function size() {
@@ -218,16 +250,119 @@ export function setupWorkbench(api) {
     new ResizeObserver(() => resize()).observe(screen);
   }
 
-  function show(chat, objective) {
-    improvements.show(chat, objective);
+  function setChat(chat, path, serverId) {
+    const changed = chat !== dockedChat || path !== binding?.path || (path && serverId !== binding?.serverId);
+    if (changed && (path || binding)) {
+      if (!editor.canLeave()) return false;
+      editor.reset();
+      editorSession = editorScope = undefined;
+      localEditorOpen = false;
+      directoryStatus.hidden = true;
+      directory.value = path ?? '';
+      gitActions.reset();
+      gitVersion++;
+      worktreeVersion++;
+      worktree.disabled = false;
+      $('workbench-git-output').hidden = true;
+      $('workbench-git-status').textContent = '';
+      polling?.abort();
+      active = undefined;
+      entries.clear();
+      pending = undefined;
+      openVersion++;
+      tabVersion++;
+      remoteVersion++;
+      if (remoteDialog.open) remoteDialog.close();
+      if (dialog.open) dialog.close();
+      sshTarget = undefined;
+      remoteTarget = undefined;
+      remotePath.value = '';
+      term?.reset();
+      term?.clear();
+      status.textContent = '';
+      renderTabs();
+    }
+    dockedChat = chat;
+    binding = path ? {path, serverId} : undefined;
+    syncScope();
+    return true;
+  }
+
+  function syncScope() {
+    const otherConversation = dockedChat !== undefined && !!editorSession && dockedChat !== editorSession;
+    const remote = !!binding?.serverId;
+    $('workbench-binding').textContent = binding
+      ? `${remote ? 'Carpeta SSH' : 'Carpeta local'} · ${binding.path}`
+      : 'La carpeta de trabajo se elige por separado del proyecto de la conversación.';
+    directory.readOnly = !!binding;
+    $('workbench-directory-label').textContent = remote ? 'Carpeta del servidor SSH' : 'Carpeta local del proyecto';
+    $('workbench-worktree').disabled = !!binding;
+    $('workbench-git-delivery').hidden = !!binding;
+    $('workbench-bound-ssh-open').hidden = !remote || !!editorSession;
+    $('workbench-editor-scope').hidden = otherConversation || (remote && !editorSession);
+    $('remote-editor-unavailable').hidden = !otherConversation;
+    closeRemote.hidden = !editorSession || otherConversation;
+    $('terminal-help').textContent = remote
+      ? 'La terminal SSH todavía no admite la carpeta vinculada. Usa el editor SSH para trabajar en esa carpeta.'
+      : binding ? 'La terminal local se abre en la carpeta vinculada.'
+      : 'Para abrir una terminal SSH, usa una conversación vinculada a un servidor.';
+    $('terminal-local').hidden = remote;
+    $('terminal-local').disabled = remote;
+    for (const button of toolButtons) {
+      button.hidden = (remote && button.dataset.tool === 'changes') ||
+        (!!binding && button.dataset.tool === 'improvements');
+    }
+  }
+
+  function openLocalChatFolder() {
+    if (!binding || binding.serverId) return;
+    const session = dockedChat;
+    localEditorOpen = editor.openRoot(binding.path, (route, body, method) =>
+      api(route, body?.directory ? {...body, session} : body, method));
+  }
+
+  function show(chat, objective, nextTool) {
+    improvementChat = chat;
     section.hidden = false;
+    selectTool(nextTool ?? tool, objective);
+  }
+
+  function selectTool(nextTool, objective) {
+    if ((binding?.serverId && nextTool === 'changes') || (binding && nextTool === 'improvements')) {
+      nextTool = 'files';
+    }
+    improvements.hide();
+    polling?.abort();
+    polling = undefined;
+    tabVersion++;
+    tool = nextTool;
+    for (const button of toolButtons) {
+      const selected = button.dataset.tool === tool;
+      button.setAttribute('aria-pressed', String(selected));
+      $(button.getAttribute('aria-controls')).hidden = !selected;
+    }
+    $('workbench-folder').hidden = tool === 'improvements';
+    $('workbench-folder-open').hidden = tool !== 'files' || !!binding?.serverId;
+    worktree.hidden = tool !== 'files' || !!binding;
+    if (tool === 'improvements') improvements.show(improvementChat, objective);
+    if (tool === 'files' && binding && !binding.serverId && !localEditorOpen) openLocalChatFolder();
+    if (tool === 'terminal') showTerminals();
+  }
+
+  for (const button of toolButtons) {
+    button.onclick = () => selectTool(button.dataset.tool);
+  }
+
+  function showTerminals() {
     ensureTerminal();
     resize(false);
-    if (active) activate(active);
+    if (active) activate(active, false);
     else renderTabs();
     const view = tabVersion;
-    void api('/terminals').then(terminals => {
+    if (binding?.serverId) return;
+    void api('/terminals').then(all => {
       if (section.hidden || view !== tabVersion) return;
+      const terminals = all.filter(terminalInScope);
       const known = new Set(terminals.map(entry => entry.id));
       for (const id of entries.keys()) if (!known.has(id)) entries.delete(id);
       for (const entry of terminals) {
@@ -241,7 +376,7 @@ export function setupWorkbench(api) {
         term.reset();
         status.textContent = 'La sesión anterior ya no está disponible.';
       }
-      if (!active && entries.size) activate(entries.values().next().value);
+      if (!active && entries.size) activate(entries.values().next().value, false);
       else renderTabs();
     }).catch(error => {
       if (!section.hidden && view === tabVersion) status.textContent = error.message;
@@ -252,21 +387,23 @@ export function setupWorkbench(api) {
     improvements.hide();
     polling?.abort();
     polling = undefined;
+    tabVersion++;
     section.hidden = true;
   }
 
-  function activate(entry) {
+  function activate(entry, focus = true) {
     active = entry;
     active.sizeKey = undefined;
     polling?.abort();
+    renderTabs();
+    if (section.hidden || tool !== 'terminal') return;
     const reader = new AbortController();
     polling = reader;
     term.reset();
     term.clear();
     status.textContent = entry.label;
-    renderTabs();
     resize();
-    term.focus();
+    if (focus) term.focus();
     void (async () => {
       let after = 0;
       while (!reader.signal.aborted) {
@@ -301,7 +438,7 @@ export function setupWorkbench(api) {
 
   function send(data) {
     const entry = active;
-    if (!entry || entry.closed || !data || section.hidden) return;
+    if (!entry || entry.closed || !data || section.hidden || tool !== 'terminal') return;
     if (encoder.encode(data).length > 65536) {
       status.textContent = 'El texto pegado supera el límite de 64 KiB.';
       return;
@@ -314,7 +451,7 @@ export function setupWorkbench(api) {
     const before = pending ?? Promise.resolve();
     pending = before.then(async () => {
       for (const chunk of chunks) {
-        if (!entries.has(entry.id) || entry.closed) return;
+        if (!terminalInScope(entry) || !entries.has(entry.id) || entry.closed) return;
         await api('/terminals/' + entry.id + '/input', {data:chunk});
       }
     }).catch(error => {
@@ -323,6 +460,7 @@ export function setupWorkbench(api) {
   }
 
   async function start(target) {
+    if (binding?.serverId) return;
     const view = ++openVersion;
     tabVersion++;
     status.textContent = target.kind === 'ssh' ? 'Abriendo la terminal SSH…' : 'Abriendo la terminal local…';
@@ -334,7 +472,7 @@ export function setupWorkbench(api) {
         return;
       }
       entries.set(created.id, created);
-      if (!section.hidden) activate(created);
+      activate(created);
     } catch (error) {
       if (view === openVersion) status.textContent = error.message;
     } finally {
@@ -342,7 +480,11 @@ export function setupWorkbench(api) {
     }
   }
 
-  $('terminal-local').onclick = () => void start({kind:'local', directory:directory.value.trim() || null});
+  $('terminal-local').onclick = () => {
+    if (binding?.serverId) return;
+    void start(binding ? {kind:'chat_local', session:dockedChat}
+      : {kind:'local', directory:directory.value.trim() || null});
+  };
   $('terminal-interrupt').onclick = () => { send('\x03'); term?.focus(); };
   $('terminal-tab-key').onclick = () => { send('\t'); term?.focus(); };
   $('terminal-close').onclick = async () => {
@@ -376,7 +518,7 @@ export function setupWorkbench(api) {
       if (!stillCurrent()) return;
       if (!target) throw new Error('El chat ya no está vinculado a un servidor.');
       showWorkspace();
-      sshTarget = {session, revision:target.revision};
+      sshTarget = {session, server_id:target.server_id, revision:target.revision};
       const host = target.host.includes(':') ? '[' + target.host + ']' : target.host;
       $('terminal-ssh-name').textContent = target.name + ' · ' + target.username + '@' + host + ':' + target.port +
         (target.via ? ' · vía ' + target.via : '');
@@ -400,11 +542,14 @@ export function setupWorkbench(api) {
   };
 
   async function git(view) {
+    if (binding?.serverId) return;
     const revision = ++gitVersion;
     $('workbench-git-status').textContent = 'Consultando Git…';
     $('workbench-git-output').hidden = true;
     try {
-      const result = await api('/workbench/git', {view,directory:directory.value.trim() || null});
+      const result = await api('/workbench/git', binding
+        ? {view, directory:binding.path, session:dockedChat}
+        : {view, directory:directory.value.trim() || null});
       if (revision !== gitVersion) return;
       $('workbench-git-status').textContent = result.directory + (result.truncated ? ' · Salida recortada' : '');
       $('workbench-git-output').textContent = result.text || 'Sin cambios para mostrar.';
@@ -434,6 +579,9 @@ export function setupWorkbench(api) {
     worktreeVersion++;
     worktree.disabled = false;
     editorScope = undefined;
+    editorSession = undefined;
+    setChat(undefined);
+    tool = 'files';
     directoryStatus.hidden = true;
     remoteTarget = undefined;
     remotePassword.value = '';
@@ -451,5 +599,5 @@ export function setupWorkbench(api) {
     renderTabs();
   }
 
-  return {show, hide, reset, ssh, remoteWorkspace, canLeave:editor.canLeave};
+  return {show, hide, reset, ssh, remoteWorkspace, setChat, canLeave:editor.canLeave};
 }

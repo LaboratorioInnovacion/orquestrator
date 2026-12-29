@@ -226,6 +226,7 @@ export function setupEditor(api) {
       opening = false;
       clearFile();
       tree.replaceChildren();
+      $('workbench-root').textContent = '';
       section.hidden = true;
     },
   };
