@@ -94,4 +94,6 @@ El panel muestra **Cambiar cuenta de Codex** cuando OpenCode está vinculado. El
 
 ## Próximas entregas
 
+El [punto de partida para retomar el desarrollo](CONTINUIDAD-ORQUESTOR.md) registra el estado verificado, las tareas pendientes y cómo abrir una tarea desde el propio Orquestrator.
+
 La conexión SSH por contraseña y la consulta manual de parches forman la primera entrega de mantenimiento. El siguiente paso es validar la consulta con VPS reales de los usuarios e incorporar avisos programados por texto y voz. La aplicación supervisada llegará después. La [secuencia por etapas](REFERENCIAS-ORQUESTACION.md#orden-de-entrega-y-criterio-de-prueba) registra los criterios de cada entrega. La CLI de operación y los canales externos podrán ampliar la cobertura del contrato compartido.
