@@ -154,7 +154,8 @@ async function settings() {
   const view = await api('/settings');
   if (token !== owner || !owner || version !== settingsVersion) return;
   activeSettings = view;
-  $('provider-label').textContent = view.demo ? 'Demo local' : view.selected ? 'Codex · ' + view.selected : 'Codex';
+  const provider = view.api_mode ? 'OpenAI API' : 'Codex';
+  $('provider-label').textContent = view.demo ? 'Demo local' : view.selected ? provider + ' · ' + view.selected : provider;
   $('codex').hidden = view.demo;
   $('codex-badge').textContent = view.demo ? 'Demo' : view.connected ? 'Vinculado' : 'Sin vincular';
   const selectedModel = view.models.find(model => model.id === view.selected);
@@ -182,19 +183,25 @@ function showDevice(link, diagnostic) {
   $('code').textContent = link.state === 'waiting' ? link.code : '';
   const busy = ['starting','waiting'].includes(link.state);
   $('link').disabled = busy || !!currentRun;
-  const backup = activeSettings.backup;
-  $('codex-backup').hidden = !backup;
-  $('link-backup').disabled = busy || !!currentRun;
-  $('link-backup').textContent = backup?.connected ? 'Cambiar cuenta de reserva' : 'Vincular cuenta de reserva';
-  $('backup-status').textContent = backup?.active ? 'La cuenta de reserva está en uso.'
-    : backup?.connected ? 'Reserva vinculada. Se usa si Codex informa que la principal agotó su cuota.'
-    : 'Vinculá otra cuenta de Codex para usarla como reserva.';
+  const accounts = activeSettings.accounts || [];
+  $('codex-backup').hidden = accounts.length === 0;
+  $('codex-backup-accounts').replaceChildren(...accounts.map(account => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.disabled = busy || !!currentRun;
+    button.textContent = (account.connected ? 'Cambiar' : 'Vincular') + ' reserva ' + account.id
+      + (account.quota_wait ? ' · cuota agotada' : '');
+    button.onclick = () => void startDevice(account.id);
+    return button;
+  }));
+  $('link').hidden = !!activeSettings.api_mode;
   $('link').textContent = activeSettings.connected ? 'Cambiar cuenta de Codex' : 'Vincular Codex';
   $('device-status').textContent = link.state === 'waiting'
-    ? (activeSettings.link_backup ? 'Autorizá tu cuenta de reserva en OpenAI. Podés usar una ventana privada.' : 'Autorizá tu cuenta principal en OpenAI.')
+    ? (activeSettings.link_account ? 'Autorizá la reserva ' + activeSettings.link_account + ' en OpenAI.' : 'Autorizá tu cuenta principal en OpenAI.')
     : link.state === 'starting' ? 'Solicitando código…'
     : link.state === 'failed' ? link.message
-    : diagnostic ?? (activeSettings.connected
+    : diagnostic ?? (activeSettings.api_mode ? 'Modo API de OpenAI. Elegí un modelo disponible.' : activeSettings.connected
       ? (activeSettings.models.length ? 'Cuenta disponible. Elegí un modelo para conversar.' : 'La cuenta está vinculada. OpenCode no encontró modelos compatibles.')
       : 'Vinculá una cuenta para cargar los modelos.');
   syncButtons();
@@ -515,30 +522,27 @@ $('create').onsubmit = async event => {
 };
 
 $('refresh').onclick = () => void settings().catch(error => note(error.message));
-async function startDevice(backup) {
+async function startDevice(account) {
   const owner = token;
   const version = ++settingsVersion;
   $('link').disabled = true;
-  $('link-backup').disabled = true;
+  for (const button of $('codex-backup-accounts').querySelectorAll('button')) button.disabled = true;
   try {
-    const link = await api(backup ? '/codex/backup/device' : '/codex/device', {});
+    const path = account === 0 ? '/codex/device' : '/codex/accounts/' + account + '/device';
+    const link = await api(path, {});
     if (owner === token && version === settingsVersion) {
-      activeSettings.link_backup = backup;
+      activeSettings.link_account = account;
       showDevice(link);
     }
   } catch (error) {
     if (owner === token && version === settingsVersion) {
       note(error.message);
-      await settings().catch(() => {
-        $('link').disabled = false;
-        $('link-backup').disabled = false;
-      });
+      await settings().catch(() => showDevice(activeSettings.link));
     }
   }
 }
 
-$('link').onclick = () => void startDevice(false);
-$('link-backup').onclick = () => void startDevice(true);
+$('link').onclick = () => void startDevice(0);
 $('model-form').onsubmit = async event => {
   event.preventDefault();
   try {

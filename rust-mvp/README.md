@@ -193,3 +193,8 @@ Extraé `orquestrator-server-linux-x64.tar.gz` de la versión publicada en una c
 En **Conexión con Codex**, vinculá la cuenta principal y luego **Vincular cuenta de reserva**. Autorizá cada código en la cuenta correspondiente. El servidor mantiene los perfiles de OpenCode por separado. Si Codex informa explícitamente que la principal agotó su cuota, Orquestrator reintenta la operación con la reserva cuando tiene el mismo modelo. Reconsulta la principal después de 15 minutos. Si ambas agotan su cuota, la operación termina con ese estado y el chat conserva su historial.
 
 Para trabajar sobre Orquestrator, abrí un chat local en el VPS y pulsá **Mejoras del chat**. Indicá el checkout de Orquestrator, el objetivo y el criterio de aceptación. Al autorizar el agente local, este puede investigar, editar y probar una propuesta en una copia temporal. Volvé al chat para seguir conversando o abrí las tareas del mismo chat más tarde. Revisá la propuesta y aplicala a la copia de la tarea cuando esté lista.
+
+
+El servidor inicia con dos perfiles de Codex. Pasá `--codex-accounts 3` al lanzador para habilitar tres, o elegí entre uno y ocho. Los perfiles conservan sus vinculaciones por separado y las reservas compatibles se prueban en orden tras un error de cuota. Desde el Dashboard vinculá cada cuenta por su propio código.
+
+Para usar OpenAI por API, arrancá directamente `./orquestrator-rust --no-browser --openai-api-key-file RUTA` sin el lanzador de cuentas Device Code. Guardá la clave en un archivo privado de una línea, fuera del repositorio. El modo API usa un perfil de OpenCode separado y la facturación de OpenAI API. La selección de modelo se hace desde el mismo panel.

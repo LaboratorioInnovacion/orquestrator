@@ -21,8 +21,8 @@ pub struct OpenCode {
     client: Client,
     base: Url,
     password: Option<String>,
-    backup: Option<Arc<Self>>,
-    retry_primary_at: Arc<Mutex<Option<Instant>>>,
+    backups: Vec<Arc<Self>>,
+    retry_at: Arc<Mutex<Option<Instant>>>,
 }
 
 #[derive(Serialize)]
@@ -55,29 +55,28 @@ impl OpenCode {
             client,
             base: url,
             password,
-            backup: None,
-            retry_primary_at: Arc::default(),
+            backups: Vec::new(),
+            retry_at: Arc::default(),
         })
     }
 
-    pub fn with_backup(mut self, backup: Self) -> Self {
-        self.backup = Some(Arc::new(backup));
-        self
+    pub fn add_backup(&mut self, backup: Self) {
+        self.backups.push(Arc::new(backup));
     }
 
-    pub fn backup(&self) -> Option<&Self> {
-        self.backup.as_deref()
+    pub fn backups(&self) -> &[Arc<Self>] {
+        &self.backups
     }
 
-    pub fn using_backup(&self) -> bool {
-        self.retry_primary_at
+    pub fn quota_wait(&self) -> bool {
+        self.retry_at
             .lock()
             .unwrap()
             .is_some_and(|until| Instant::now() < until)
     }
 
-    pub fn reset_primary(&self) {
-        self.retry_primary_at.lock().unwrap().take();
+    pub fn reset_quota(&self) {
+        self.retry_at.lock().unwrap().take();
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -226,47 +225,47 @@ impl OpenCode {
         cancellation: CancellationToken,
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<String, &'static str> {
-        let mut emitted = false;
-        let primary = if !self.using_backup() {
-            let result = self
+        let mut limited = false;
+        for (index, account) in std::iter::once(self)
+            .chain(self.backups.iter().map(Arc::as_ref))
+            .enumerate()
+        {
+            if account.quota_wait() {
+                limited = true;
+                continue;
+            }
+            if index != 0 {
+                let eligible = tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return Err("Solicitud cancelada."),
+                    models = account.models() => models.is_ok_and(|(connected, models)| {
+                        connected && models.iter().any(|entry| entry.id == model && (images.is_empty() || entry.accepts_images))
+                    }),
+                };
+                if !eligible {
+                    continue;
+                }
+            }
+            let mut emitted = false;
+            let result = account
                 .complete_once(model, history, images, cancellation.clone(), &mut |text| {
                     emitted |= !text.is_empty();
                     emit(text)
                 })
                 .await;
             match result {
-                Err(QUOTA_EXHAUSTED) if !emitted && self.backup.is_some() => true,
+                Err(QUOTA_EXHAUSTED) if !emitted && !self.backups.is_empty() => {
+                    limited = true;
+                    *account.retry_at.lock().unwrap() = Some(Instant::now() + PRIMARY_RECHECK);
+                }
                 result => return result,
             }
+        }
+        if limited {
+            Err("No hay otra cuenta de Codex con cuota y el mismo modelo disponible.")
         } else {
-            false
-        };
-        let backup = self.backup().ok_or(QUOTA_EXHAUSTED)?;
-        let eligible = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => return Err("Solicitud cancelada."),
-            models = backup.models() => models.is_ok_and(|(connected, models)| {
-                connected && models.iter().any(|entry| entry.id == model && (images.is_empty() || entry.accepts_images))
-            }),
-        };
-        if !eligible {
-            return Err(
-                "La cuenta principal agotó su cuota. Vinculá una cuenta de reserva con el mismo modelo.",
-            );
+            Err(UNAVAILABLE)
         }
-        if primary {
-            *self.retry_primary_at.lock().unwrap() = Some(Instant::now() + PRIMARY_RECHECK);
-        }
-        backup
-            .complete_once(model, history, images, cancellation, &mut emit)
-            .await
-            .map_err(|error| {
-                if error == QUOTA_EXHAUSTED {
-                    "Ambas cuentas de Codex agotaron su cuota. Volvé a intentar cuando se renueve."
-                } else {
-                    error
-                }
-            })
     }
 
     async fn complete_once(

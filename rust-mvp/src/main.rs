@@ -57,8 +57,13 @@ struct Args {
     opencode_url: Option<String>,
     #[arg(long)]
     opencode_bin: Option<PathBuf>,
-    #[arg(long, conflicts_with_all = ["demo", "opencode_url"])]
+    #[arg(long, conflicts_with_all = ["demo", "opencode_url", "openai_api_key_file"])]
     codex_backup: bool,
+    #[arg(long, env = "ORQUESTOR_CODEX_ACCOUNTS", value_parser = clap::value_parser!(u8).range(1..=8),
+          conflicts_with_all = ["demo", "opencode_url", "openai_api_key_file"])]
+    codex_accounts: Option<u8>,
+    #[arg(long, conflicts_with_all = ["demo", "opencode_url"])]
+    openai_api_key_file: Option<PathBuf>,
     #[arg(long)]
     no_browser: bool,
     #[arg(long, env = "ORQUESTOR_PROFILE")]
@@ -92,12 +97,13 @@ const MAX_ACTIVE_RUNS: usize = 4;
 struct Control {
     active: HashMap<String, CancellationToken>,
     link: Link,
-    link_backup: bool,
+    link_account: usize,
 }
 
 struct App {
     db: Db,
     provider: Provider,
+    api_mode: bool,
     profile: profile::Profile,
     owner: String,
     parent_token: Option<String>,
@@ -197,21 +203,25 @@ async fn settings(State(app): State<Arc<App>>) -> Api<Json<Value>> {
                 Ok((connected, models)) => (connected, models, None),
                 Err(message) => (false, vec![], Some(message)),
             };
-            let (link, link_backup) = {
+            let accounts = futures_util::future::join_all(client.backups().iter().enumerate().map(
+                |(index, backup)| async move {
+                    let connected = backup.models().await.is_ok_and(|(connected, _)| connected);
+                    json!({"id":index + 1,"connected":connected,"quota_wait":backup.quota_wait()})
+                },
+            ))
+            .await;
+            let (link, link_account) = {
                 let control = app.control.lock().unwrap();
-                (control.link.clone(), control.link_backup)
+                (control.link.clone(), control.link_account)
             };
-            let backup = if let Some(backup) = client.backup() {
-                let connected = backup.models().await.is_ok_and(|(connected, _)| connected);
-                Some(json!({"connected": connected, "active": connected && client.using_backup()}))
-            } else {
-                None
-            };
+            let backup = accounts.first().map(|entry| json!({
+                "connected":entry["connected"], "active":entry["connected"] == true && client.quota_wait()
+            }));
             let usable = selected
                 .as_deref()
                 .filter(|id| models.iter().any(|m| m.id == *id));
             Ok(Json(
-                json!({"demo":false,"selected":usable,"connected":connected,"models":models,"link":link,"link_backup":link_backup,"backup":backup,"diagnostic":diagnostic}),
+                json!({"demo":false,"selected":usable,"connected":connected,"models":models,"link":link,"link_backup":link_account > 0,"link_account":link_account,"accounts":accounts,"backup":backup,"diagnostic":diagnostic,"api_mode":app.api_mode}),
             ))
         }
     }
@@ -222,30 +232,41 @@ async fn link_status(State(app): State<Arc<App>>) -> Json<Link> {
 }
 
 async fn start_link(State(app): State<Arc<App>>) -> Api<Json<Link>> {
-    start_account_link(app, false).await
+    start_account_link(app, 0).await
 }
 
 async fn start_backup_link(State(app): State<Arc<App>>) -> Api<Json<Link>> {
-    start_account_link(app, true).await
+    start_account_link(app, 1).await
 }
 
-async fn start_account_link(app: Arc<App>, backup: bool) -> Api<Json<Link>> {
+async fn start_numbered_link(
+    State(app): State<Arc<App>>,
+    RoutePath(account): RoutePath<usize>,
+) -> Api<Json<Link>> {
+    start_account_link(app, account).await
+}
+
+async fn start_account_link(app: Arc<App>, account: usize) -> Api<Json<Link>> {
     let Provider::Codex(primary) = &app.provider else {
         return Err(bad("Codex está deshabilitado en la demo."));
     };
-    let target = if backup {
+    if app.api_mode {
+        return Err(bad("Este motor usa una clave de la API de OpenAI."));
+    }
+    let target = if account == 0 {
         primary
-            .backup()
-            .ok_or_else(|| bad("La cuenta de reserva requiere --codex-backup."))?
     } else {
         primary
+            .backups()
+            .get(account - 1)
+            .map(Arc::as_ref)
+            .ok_or_else(|| bad("Esa cuenta no está configurada en el motor."))?
     }
     .clone();
-    let primary = primary.clone();
     {
         let mut control = app.control.lock().unwrap();
         if control.link.pending() {
-            if control.link_backup != backup {
+            if control.link_account != account {
                 return Err(conflict("Terminá la vinculación que ya está en curso."));
             }
             return Ok(Json(control.link.clone()));
@@ -256,7 +277,7 @@ async fn start_account_link(app: Arc<App>, backup: bool) -> Api<Json<Link>> {
             ));
         }
         control.link = Link::Starting;
-        control.link_backup = backup;
+        control.link_account = account;
     }
     tokio::spawn(async move {
         let result = tokio::select! {
@@ -265,9 +286,7 @@ async fn start_account_link(app: Arc<App>, backup: bool) -> Api<Json<Link>> {
                 let (method, code) = target.device_code().await?;
                 app.control.lock().unwrap().link = Link::Waiting {url: opencode::DEVICE_URL, code};
                 target.authorize(method).await?;
-                if !backup {
-                    primary.reset_primary();
-                }
+                target.reset_quota();
                 Ok(())
             } => result,
         };
@@ -654,6 +673,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/settings", get(settings))
         .route("/codex/device", get(link_status).post(start_link))
         .route("/codex/backup/device", post(start_backup_link))
+        .route(
+            "/codex/accounts/{account}/device",
+            post(start_numbered_link),
+        )
         .route("/model", post(select_model))
         .route("/sessions", get(sessions).post(create))
         .route(
@@ -735,7 +758,11 @@ fn random_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-async fn spawn_provider(bin: &Path, home: &Path) -> io::Result<(OpenCode, Child)> {
+async fn spawn_provider(
+    bin: &Path,
+    home: &Path,
+    api_key: Option<&str>,
+) -> io::Result<(OpenCode, Child)> {
     let socket = TcpListener::bind("127.0.0.1:0").await?;
     let port = socket.local_addr()?.port();
     drop(socket);
@@ -745,7 +772,8 @@ async fn spawn_provider(bin: &Path, home: &Path) -> io::Result<(OpenCode, Child)
     let password = random_token();
     let client = OpenCode::new(&format!("http://127.0.0.1:{port}"), Some(password.clone()))
         .map_err(io::Error::other)?;
-    let mut child = Command::new(fs::canonicalize(bin)?)
+    let mut command = Command::new(fs::canonicalize(bin)?);
+    command
         .args(["--pure","serve","--hostname","127.0.0.1","--port",&port.to_string()])
         .current_dir(home.join("workspace"))
         .env("OPENCODE_SERVER_PASSWORD",password)
@@ -757,7 +785,11 @@ async fn spawn_provider(bin: &Path, home: &Path) -> io::Result<(OpenCode, Child)
         .env("XDG_STATE_HOME",home.join("state"))
         .env("XDG_CACHE_HOME",home.join("cache"))
         .env("OPENCODE_CONFIG_CONTENT",r#"{"permission":{"*":"deny"},"share":"disabled","autoupdate":false,"enabled_providers":["openai"]}"#)
-        .stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true).spawn()?;
+        .stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true);
+    if let Some(secret) = api_key {
+        command.env("OPENAI_API_KEY", secret);
+    }
+    let mut child = command.spawn()?;
     let ready = time::timeout(Duration::from_secs(20), async {
         loop {
             if let Some(exit) = child.try_wait()? {
@@ -809,6 +841,21 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(("127.0.0.1", args.port)).await?;
     let owner = owner_token(&data)?;
     let db = Db::open(&data.join("chat.sqlite"))?;
+    let api_mode = args.openai_api_key_file.is_some();
+    let api_key = args
+        .openai_api_key_file
+        .as_deref()
+        .map(fs::read_to_string)
+        .transpose()?;
+    let api_key = api_key.as_deref().map(str::trim);
+    if api_key.is_some_and(|key| {
+        key.is_empty() || key.len() > 1024 || key.bytes().any(|byte| !byte.is_ascii_graphic())
+    }) {
+        return Err(io::Error::other(
+            "El archivo de clave API debe contener una clave en una sola línea.",
+        )
+        .into());
+    }
     let mut managed = Vec::new();
     let provider = if args.demo {
         Provider::Demo
@@ -825,7 +872,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 "opencode"
             }));
-        let (mut provider, child) = spawn_provider(&bin, &data.join("opencode")).await.map_err(
+        let home = data.join(if api_mode { "opencode-api" } else { "opencode" });
+        let (mut provider, child) = spawn_provider(&bin, &home, api_key).await.map_err(
             |error| {
                 io::Error::other(format!(
                     "No se pudo iniciar OpenCode en {}. Usá --demo para probar sin cuenta. {error}",
@@ -834,16 +882,25 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
         managed.push(child);
-        if args.codex_backup {
-            let (backup, child) = spawn_provider(&bin, &data.join("opencode-backup")).await?;
+        let accounts = args
+            .codex_accounts
+            .unwrap_or(if args.codex_backup { 2 } else { 1 });
+        for index in 1..accounts {
+            let name = if index == 1 {
+                "opencode-backup".to_owned()
+            } else {
+                format!("opencode-backup-{index}")
+            };
+            let (backup, child) = spawn_provider(&bin, &data.join(name), None).await?;
             managed.push(child);
-            provider = provider.with_backup(backup);
+            provider.add_backup(backup);
         }
         Provider::Codex(provider)
     };
     let app = Arc::new(App {
         db,
         provider,
+        api_mode,
         profile,
         owner,
         parent_token: std::env::var("ORQUESTOR_PARENT_TOKEN").ok(),
@@ -851,7 +908,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         control: Mutex::new(Control {
             active: HashMap::new(),
             link: Link::Idle,
-            link_backup: false,
+            link_account: 0,
         }),
         server_tests: servers::ServerTests::default(),
         workspace_proposals: servers::WorkspaceProposals::default(),
