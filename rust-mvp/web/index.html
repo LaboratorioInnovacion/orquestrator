@@ -16,8 +16,19 @@
   <main>
     <section id="login" class="login">
       <h1>Orquestrator</h1>
-      <p>Usá el token que aparece en la ventana del daemon.</p>
+      <p id="login-description">Ingresá para abrir el panel.</p>
       <form id="login-form"><label for="token">Token del panel</label><input id="token" type="password" required autocomplete="off"><button>Entrar</button></form>
+      <form id="web-login-form" hidden>
+        <label for="web-username">Usuario</label>
+        <input id="web-username" autocomplete="username" maxlength="40" required>
+        <label for="web-password">Contraseña</label>
+        <input id="web-password" type="password" autocomplete="current-password" maxlength="512" required>
+        <div id="web-login-setup" hidden>
+          <label for="web-setup-code">Código de configuración</label>
+          <input id="web-setup-code" type="password" autocomplete="off" maxlength="64">
+        </div>
+        <button id="web-login-submit">Entrar</button>
+      </form>
     </section>
     <p id="notice" role="status"></p>
     <nav id="workspace-nav" aria-label="Secciones" hidden>

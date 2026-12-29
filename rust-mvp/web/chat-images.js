@@ -141,7 +141,7 @@ export function setupImages(getToken, draftChanged) {
         if (signal.aborted) return;
         try {
           const response = await fetch('/api/runs/' + encodeURIComponent(run) + '/images/' + slot,
-            {headers: {Authorization: 'Bearer ' + owner}, signal});
+            {headers: owner === 'web-session' ? {} : {Authorization: 'Bearer ' + owner}, signal});
           if (!response.ok) throw new Error('Imagen no disponible');
           const blob = await response.blob();
           if (signal.aborted || !item.isConnected) return;

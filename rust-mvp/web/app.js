@@ -7,7 +7,9 @@ import { setupWorkbench } from './workbench.js';
 
 const $ = id => document.getElementById(id);
 const desktop = document.body.classList.contains('desktop');
+const WEB_SESSION = 'web-session';
 let token = '';
+let loginMode = 'token';
 let session = '';
 let sessionServer;
 let generation = 0;
@@ -31,10 +33,14 @@ function savedSession(id) {
   } catch { return null; }
 }
 
+function bearerHeader(value) {
+  return value && value !== WEB_SESSION ? {Authorization:'Bearer ' + value} : {};
+}
+
 export async function api(path, body, method = body === undefined ? 'GET' : 'POST', signal) {
   const response = await fetch('/api' + path, {
     method, signal,
-    headers: {Authorization: 'Bearer ' + token, ...(body === undefined ? {} : {'Content-Type':'application/json'})},
+    headers: {...bearerHeader(token), ...(body === undefined ? {} : {'Content-Type':'application/json'})},
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const data = await response.json();
@@ -400,7 +406,7 @@ function watch(id, content, view) {
     while (!controller.signal.aborted && view === generation) {
       try {
         const response = await fetch(`/api/runs/${id}/events?after=${cursor}`, {
-          headers: {Authorization:'Bearer ' + owner}, signal: controller.signal
+          headers: bearerHeader(owner), signal: controller.signal
         });
         if (!response.ok) throw new Error('No se pudo abrir el flujo de la ejecución.');
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -460,27 +466,83 @@ function watch(id, content, view) {
     });
 }
 
+async function enterPanel() {
+  await settings();
+  await list({restore: true});
+  scheduleSessions(token);
+  $('login').hidden = true;
+  $('show-chat').click();
+  $('workspace-nav').hidden = false;
+  $('logout').hidden = false;
+  note('');
+}
+
+async function webAuth(action, body) {
+  const response = await fetch('/web-auth/' + action, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: body === undefined ? {} : {'Content-Type':'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? 'No se pudo iniciar sesión.');
+  return result;
+}
+
+function showLogin(mode) {
+  loginMode = mode;
+  const setup = mode === 'setup';
+  $('login-form').hidden = mode !== 'token';
+  $('web-login-form').hidden = mode === 'token';
+  $('web-login-setup').hidden = !setup;
+  $('web-setup-code').required = setup;
+  $('web-password').autocomplete = setup ? 'new-password' : 'current-password';
+  $('web-login-submit').textContent = setup ? 'Crear cuenta' : 'Entrar';
+  $('login-description').textContent = setup ? 'Elegí tu usuario y una contraseña de al menos 12 caracteres.'
+    : mode === 'password' ? 'Ingresá con tu usuario y contraseña.'
+    : 'Usá el token que aparece en la ventana del daemon.';
+}
+
 $('login-form').onsubmit = async event => {
   event.preventDefault();
   token = $('token').value.trim();
   try {
-    await settings();
-    await list({restore: true});
-    scheduleSessions(token);
-    $('login').hidden = true;
-    $('show-chat').click();
-    $('workspace-nav').hidden = false;
-    $('logout').hidden = false;
+    await enterPanel();
     event.target.reset();
-    note('');
   } catch (error) {
     token = '';
     note(error.message);
   }
 };
 
-$('logout').onclick = () => {
+$('web-login-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('web-login-submit');
+  button.disabled = true;
+  try {
+    const setup = loginMode === 'setup';
+    await webAuth(setup ? 'setup' : 'login', {
+      username: $('web-username').value,
+      password: $('web-password').value,
+      ...(setup ? {code:$('web-setup-code').value.trim()} : {}),
+    });
+    showLogin('password');
+    event.target.reset();
+    token = WEB_SESSION;
+    await enterPanel();
+  } catch (error) {
+    token = '';
+    note(error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+
+$('logout').onclick = async () => {
   if (!workbench.canLeave()) return;
+  if (token === WEB_SESSION) {
+    try { await webAuth('logout', {}); }
+    catch (error) { note(error.message); return; }
+  }
   token = '';
   projects.reset();
   servers.reset();
@@ -610,4 +672,18 @@ if (document.body.classList.contains('desktop') && typeof window.orquestratorDes
   $('token').value = window.orquestratorDesktopToken;
   delete window.orquestratorDesktopToken;
   $('login-form').requestSubmit();
+} else {
+  const setupCode = new URLSearchParams(location.hash.slice(1)).get('setup');
+  if (setupCode) history.replaceState(null, '', location.pathname + location.search);
+  void webAuth('status').then(async view => {
+    showLogin(view.mode);
+    if (view.mode === 'setup' && setupCode) $('web-setup-code').value = setupCode;
+    if (view.authenticated) {
+      token = WEB_SESSION;
+      await enterPanel();
+    }
+  }).catch(error => {
+    token = '';
+    note(error.message);
+  });
 }

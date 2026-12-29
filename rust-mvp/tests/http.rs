@@ -24,6 +24,10 @@ impl Daemon {
     }
 
     fn start_mode(data: &Path, profile: Option<&Path>, demo: bool) -> Self {
+        Self::start_options(data, profile, demo, false)
+    }
+
+    fn start_options(data: &Path, profile: Option<&Path>, demo: bool, web_setup: bool) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orquestrator-rust"));
         if demo {
             command.arg("--demo");
@@ -32,6 +36,9 @@ impl Daemon {
         }
         if let Some(profile) = profile {
             command.arg("--profile").arg(profile);
+        }
+        if web_setup {
+            command.arg("--web-setup");
         }
         let mut child = command
             .args(["--no-browser", "--port", "0", "--data"])
@@ -104,6 +111,109 @@ impl Drop for Daemon {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[tokio::test]
+async fn web_password_setup_login_and_logout_preserve_existing_api_access() {
+    let directory = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start_options(directory.path(), None, true, true);
+    let code_path = directory.path().join("web-setup-code");
+    let code = std::fs::read_to_string(&code_path).unwrap();
+    let username = "test-user";
+    let password = "sample-passphrase-for-test";
+    let credentials = json!({"username":username,"password":password});
+    let endpoint = |daemon: &Daemon, route: &str| format!("{}/web-auth/{route}", daemon.base);
+    let request = |daemon: &Daemon, route: &str, body: Value| {
+        daemon.client.post(endpoint(daemon, route)).json(&body)
+    };
+    let setup = request(
+        &daemon,
+        "setup",
+        json!({
+            "username": username, "password": password, "code": code
+        }),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(setup.status(), StatusCode::OK);
+    let header = setup.headers()["set-cookie"].to_str().unwrap();
+    assert!(header.contains("Secure; HttpOnly; SameSite=Strict"));
+    let cookie = header.split(';').next().unwrap().to_owned();
+    assert!(!code_path.exists());
+    let stored = std::fs::read_to_string(directory.path().join("web-account.json")).unwrap();
+    assert!(stored.contains("$argon2id$") && !stored.contains(password));
+
+    let protected = || daemon.client.get(format!("{}/api/settings", daemon.base));
+    assert_eq!(
+        protected().send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        protected()
+            .header("Cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        protected()
+            .header("Cookie", &cookie)
+            .header("Sec-Fetch-Site", "same-site")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(
+            &daemon,
+            "setup",
+            json!({"username":username,"password":password,"code":code})
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&daemon, "logout", json!({}))
+            .header("Cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        protected()
+            .header("Cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    daemon.get("/api/settings").await;
+    drop(daemon);
+
+    let daemon = Daemon::start(directory.path());
+    let failure = request(
+        &daemon,
+        "login",
+        json!({"username":username,"password":"incorrecta"}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(failure.status(), StatusCode::UNAUTHORIZED);
+    let correct = request(&daemon, "login", credentials).send().await.unwrap();
+    assert_eq!(correct.status(), StatusCode::OK);
+    assert!(correct.headers().contains_key("set-cookie"));
 }
 
 #[tokio::test]

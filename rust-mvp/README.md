@@ -198,3 +198,8 @@ Para trabajar sobre Orquestrator, abrí un chat local en el VPS y pulsá **Mejor
 El servidor inicia con dos perfiles de Codex. Pasá `--codex-accounts 3` al lanzador para habilitar tres, o elegí entre uno y ocho. Los perfiles conservan sus vinculaciones por separado y las reservas compatibles se prueban en orden tras un error de cuota. Desde el Dashboard vinculá cada cuenta por su propio código.
 
 Para usar OpenAI por API, arrancá directamente `./orquestrator-rust --no-browser --openai-api-key-file RUTA` sin el lanzador de cuentas Device Code. Guardá la clave en un archivo privado de una línea, fuera del repositorio. El modo API usa un perfil de OpenCode separado y la facturación de OpenAI API. La selección de modelo se hace desde el mismo panel.
+
+
+### Usuario y contraseña en el panel web
+
+Para configurar el primer usuario del panel, iniciá el servidor con `--web-setup`. Abrí `/desktop` por HTTPS o desde localhost y completá el formulario con el valor de `web-setup-code` de la carpeta de datos. El código se reemplaza al reiniciar antes de configurar la cuenta y se consume al crearla. La contraseña se guarda como hash Argon2id. Las sesiones web usan una cookie HttpOnly y expiran a las ocho horas o al reiniciar. Las integraciones de escritorio y API conservan su autenticación por token.

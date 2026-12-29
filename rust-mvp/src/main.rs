@@ -6,6 +6,7 @@ mod planning;
 mod profile;
 mod projects;
 mod servers;
+mod web_login;
 mod workbench;
 
 use axum::{
@@ -66,6 +67,8 @@ struct Args {
     openai_api_key_file: Option<PathBuf>,
     #[arg(long)]
     no_browser: bool,
+    #[arg(long)]
+    web_setup: bool,
     #[arg(long, env = "ORQUESTOR_PROFILE")]
     profile: Option<PathBuf>,
 }
@@ -106,6 +109,7 @@ struct App {
     api_mode: bool,
     profile: profile::Profile,
     owner: String,
+    web_login: web_login::WebLogin,
     parent_token: Option<String>,
     update_dir: PathBuf,
     control: Mutex<Control>,
@@ -180,10 +184,16 @@ async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response
         .and_then(|h| h.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    let mut response = if bool::from(provided.as_bytes().ct_eq(app.owner.as_bytes())) {
+    let mut response = if bool::from(provided.as_bytes().ct_eq(app.owner.as_bytes()))
+        || app.web_login.authenticated(req.headers())
+    {
         next.run(req).await
     } else {
-        ApiError(StatusCode::UNAUTHORIZED, "Ingresá el token del panel.").into_response()
+        ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Iniciá sesión para abrir el panel.",
+        )
+        .into_response()
     };
     response
         .headers_mut()
@@ -692,6 +702,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/runs/{id}/cancel", post(cancel))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     Router::new()
+        .merge(web_login::routes())
         .route("/", get(|| async {
             Html(include_str!("../web/index.html").replace("</head>", include_str!("../web/pwa-head.html")))
         }))
@@ -723,7 +734,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/health", get(|| async { Json(json!({"status":"alive"})) }))
         .nest("/api", api)
         .layer(middleware::from_fn(async |req: Request, next: Next| {
+            let auth = req.uri().path().starts_with("/web-auth/");
             let mut response = next.run(req).await;
+            if auth { response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); }
             response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
                 "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
             ));
@@ -840,6 +853,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| io::Error::other("Ya hay un daemon usando esta carpeta de datos."))?;
     let listener = TcpListener::bind(("127.0.0.1", args.port)).await?;
     let owner = owner_token(&data)?;
+    let web_login = web_login::WebLogin::open(&data, args.web_setup)?;
     let db = Db::open(&data.join("chat.sqlite"))?;
     let api_mode = args.openai_api_key_file.is_some();
     let api_key = args
@@ -903,6 +917,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         api_mode,
         profile,
         owner,
+        web_login,
         parent_token: std::env::var("ORQUESTOR_PARENT_TOKEN").ok(),
         update_dir: default_update_dir.unwrap_or_else(|| data.clone()),
         control: Mutex::new(Control {
